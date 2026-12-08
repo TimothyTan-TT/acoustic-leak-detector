@@ -1242,7 +1242,7 @@ async function loadModelInfo() {
 const PX_PER_M = 20; // guess for a new pipe's default length from its drawn length
 
 const TOOL_HINTS = {
-  move: "Drag sensors and taps to move them. Click a sensor, pipe or tap to rename it or set the pipe's length and material.",
+  move: "Drag sensors and taps to move them. Click a sensor, pipe or tap to edit it; click a pipe to add, remove or spread its taps.",
   sensor: "Click a pipe to put a sensor on it (the pipe is split in two and keeps its taps), or click an empty spot to add one; it is piped to the nearest sensor if that box is ticked.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
   tap: "Click a pipe to add a tap (named after its unit, e.g. #03-05). Drag a tap along its pipe to move it. Select a pipe to spread taps evenly along it.",
@@ -1549,6 +1549,23 @@ function addTap(pipe, fraction) {
   return id;
 }
 
+// One more tap, in the middle of the biggest gap along the pipe (ends included).
+function addTapInGap(pipe) {
+  const spots = [0, ...state.draft.taps.filter((t) => t.pipe_id === pipe.pipe_id).map((t) => t.position_fraction).sort((a, b) => a - b), 1];
+  if (spots.length - 2 >= 12) throw new Error("A pipe can have at most 12 taps.");
+  let best = 0;
+  for (let i = 1; i < spots.length - 1; i++) if (spots[i + 1] - spots[i] > spots[best + 1] - spots[best]) best = i;
+  addTap(pipe, Math.round(((spots[best] + spots[best + 1]) / 2) * 1000) / 1000);
+}
+
+function removeLastTap(pipe) {
+  const d = state.draft;
+  const mine = d.taps.filter((t) => t.pipe_id === pipe.pipe_id);
+  if (!mine.length) throw new Error("This pipe has no taps.");
+  const last = mine.reduce((a, b) => (b.position_fraction > a.position_fraction ? b : a));
+  d.taps = d.taps.filter((t) => t !== last);
+}
+
 // Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first.
 function spreadTaps(pipe, count) {
   if (!(count >= 0 && count <= 12)) throw new Error("Use between 0 and 12 taps on one pipe.");
@@ -1763,8 +1780,16 @@ function renderSelection() {
        <label>Material<select id="sel-material">${Object.entries(MATERIAL_NAMES)
          .map(([v, n]) => `<option value="${v}"${(item.material ?? "copper") === v ? " selected" : ""}>${n === "uPVC" ? "uPVC plastic" : "Copper"}</option>`)
          .join("")}</select></label>
-       <div class="grid2"><label>Taps on this pipe<input type="number" id="sel-tap-count" min="0" max="12" value="${state.draft.taps.filter((t) => t.pipe_id === item.pipe_id).length}"></label>
-       <button type="button" id="sel-spread" class="small">Spread evenly</button></div>
+       <div class="tap-tools">
+         <strong>Taps on this pipe</strong>
+         <div class="row">
+           <button type="button" id="sel-tap-less" title="Remove the last tap on this pipe">− 1</button>
+           <input type="number" id="sel-tap-count" min="0" max="12" value="${state.draft.taps.filter((t) => t.pipe_id === item.pipe_id).length}" aria-label="Number of taps">
+           <button type="button" id="sel-tap-more" title="Add one tap in the biggest gap">+ 1</button>
+           <button type="button" id="sel-spread" class="primary">Spread evenly</button>
+         </div>
+         <p class="hint">+ 1 adds a tap in the biggest gap. To put a tap at an exact spot, choose <b>Add tap</b> above and click the pipe there.</p>
+       </div>
        <p class="muted">Joins ${esc(item.start_sensor_id)} and ${esc(item.end_sensor_id)}. Length drives the acoustics; the drawing is only a schematic.</p>`
     : sel.kind === "tap"
     ? `<label>Position along the pipe (%)<input type="number" id="sel-position" min="2" max="98" step="1" value="${Math.round(item.position_fraction * 100)}"></label>
@@ -1796,6 +1821,13 @@ function renderSelection() {
     item.standby = e.target.checked;
     showDraft();
   });
+  const tapCountChange = (delta) => {
+    runFloorTool(() => (delta > 0 ? addTapInGap(item) : removeLastTap(item)));
+    state.selected = { kind: "pipe", id: item.pipe_id };
+    showDraft();
+  };
+  $("#sel-tap-more")?.addEventListener("click", () => tapCountChange(1));
+  $("#sel-tap-less")?.addEventListener("click", () => tapCountChange(-1));
   $("#sel-spread")?.addEventListener("click", () => {
     runFloorTool(() => spreadTaps(item, Number($("#sel-tap-count").value)));
     state.selected = { kind: "pipe", id: item.pipe_id };
