@@ -206,8 +206,10 @@ function verdictOf(outcome) {
   const analysis = outcome.analysis;
   if (!analysis) return { kind: "unheard", text: "Not detected" };
   if (analysis.is_leak) return { kind: "leak", text: `Leak: ${pretty(analysis.label)}` };
-  const quiet = analysis.label === null || analysis.label === "no_leak";
-  if (analysis.sensor_faults.length > 0 && quiet) return { kind: "fault", text: "Sensor fault" };
+  if (analysis.sensor_faults.length > 0 && !analysis.is_leak) {
+    const extra = analysis.label === "background_noise" ? " + background noise" : "";
+    return { kind: "fault", text: `Sensor fault${extra}` };
+  }
   if (analysis.is_false_alarm) return { kind: "false-alarm", text: `False alarm: ${pretty(analysis.label)}` };
   return { kind: "false-alarm", text: "No leak" };
 }
@@ -423,7 +425,11 @@ function addLogRow(outcome) {
   body.replaceChildren();
   for (const item of state.log) {
     const verdict = verdictOf(item);
-    const correct = verdict.kind === expectedKind(item.scenario.event_type) || verdict.kind === "unheard";
+    const faultInjected = Boolean(item.scenario.faulty_sensor_id) && item.scenario.event_type !== "leak";
+    const correct =
+      verdict.kind === expectedKind(item.scenario.event_type) ||
+      verdict.kind === "unheard" ||
+      (faultInjected && verdict.kind === "fault");
     const confidence = item.analysis ? percent(item.analysis.confidence) : "–";
     const sensors = item.analysis ? `${item.analysis.primary_sensor_id ?? "–"} / ${item.analysis.secondary_sensor_id ?? "–"}` : "–";
     const error = item.location_error_m == null ? "–" : `${item.location_error_m.toFixed(1)} m`;

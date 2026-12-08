@@ -11,6 +11,11 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   fan/tapping/running-water false alarms, sensor faults) or a configured event
   (type, pipe, position, intensity, optional sensor fault). Click a bulb to take a
   sensor offline; the next event on that pipe is then heard by the next sensor along.
+- **Conditions and water loss** (merged from a teammate's simulator): click a pipe to
+  place an event, choose copper or uPVC pipe, add pump/traffic/aircon noise, compare the
+  AI with a simple loudness alarm, view octave-band spectra, and watch active leaks lose
+  water (litres and cost at an assumed S$1.50/m³) until you repair them. Pipes without
+  two working sensors show as coverage gaps.
 - **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
   height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
@@ -112,12 +117,15 @@ also publish the image to GitHub Container Registry.
 | POST | `/api/events/{id}/summary` | AI summary for an event |
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
+| GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks and water lost; repair one or all |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
 
 ## Assumptions (guesses to revisit)
 
 - Demo building: 4 floors, riser with 12 m storeys, 15 m west branch, 18 m + 22 m east branch.
+- Leak flow is 0.5 to 15 L/min scaled by intensity; the demo clock runs one building minute per second.
+- uPVC damps sound three times faster than copper; building noise levels are rough guesses.
 - A new pipe drawn in the editor defaults to 1 m per 20 drawing units; set the real length.
 - Each event is heard by the two online sensors that bracket the pipe it happens on.
 - The classifier is trained on the simulator's own synthetic sounds, so demo accuracy
