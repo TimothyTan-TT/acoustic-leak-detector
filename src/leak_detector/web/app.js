@@ -475,6 +475,12 @@ function draw() {
       const match = row.sensors.map((s) => s.sensor_id.match(/^L(\d+)-/)).find(Boolean);
       if (match) svg("text", { x: 20, y: row.y + 4, class: "floor-label" }, labelLayer).textContent = `Level ${match[1]}`;
     }
+    // While dragging, show which row or column the sensor has snapped to.
+    const box = root.viewBox.baseVal;
+    for (const g of state.drag ? state.snapGuides ?? [] : []) {
+      const line = g.key === "x" ? { x1: g.value, y1: 0, x2: g.value, y2: box.height } : { x1: 0, y1: g.value, x2: box.width, y2: g.value };
+      svg("line", { ...line, class: "snap-guide" }, labelLayer);
+    }
   }
 
   for (const pipe of state.network.pipes) {
@@ -1337,7 +1343,7 @@ function svgPoint(event) {
 function onCanvasClick(event) {
   if (!state.editing || event.target !== $("#network")) return;
   if (state.tool === "sensor") {
-    const point = svgPoint(event);
+    const point = snapPoint(svgPoint(event), event, null);
     const id = addSensorAt(point);
     if ($("#auto-join").checked) joinToNearest(id);
     state.selected = { kind: "sensor", id };
@@ -1389,6 +1395,28 @@ function onEditSensorClick(sensor) {
 function dropOrphanTaps() {
   const pipes = new Set(state.draft.pipes.map((p) => p.pipe_id));
   state.draft.taps = state.draft.taps.filter((t) => pipes.has(t.pipe_id));
+}
+
+// Snap: line a sensor up with another sensor's row or column when it comes within a few pixels,
+// otherwise round to a 10 px grid. Untick "Snap" or hold Alt while dragging to place freely.
+const SNAP_GRID = 10, SNAP_ALIGN = 14;
+function snapOn(event) {
+  return $("#snap").checked && !event.altKey;
+}
+
+function snapPoint(point, event, self) {
+  state.snapGuides = [];
+  if (!snapOn(event)) return point;
+  const others = state.draft.sensors.filter((s) => s !== self);
+  const axis = (key) => {
+    const near = others.reduce((best, s) => (Math.abs(s[key] - point[key]) < Math.abs((best?.[key] ?? Infinity) - point[key]) ? s : best), null);
+    if (near && Math.abs(near[key] - point[key]) <= SNAP_ALIGN) {
+      state.snapGuides.push({ key, value: near[key] });
+      return near[key];
+    }
+    return Math.round(point[key] / SNAP_GRID) * SNAP_GRID;
+  };
+  return { x: axis("x"), y: axis("y") };
 }
 
 // Fraction along a pipe (0 at its start sensor) nearest to a point on the drawing.
@@ -1447,13 +1475,16 @@ function onDragMove(event) {
   if (state.drag.tapId) {
     const spec = state.draft.taps.find((t) => t.tap_id === state.drag.tapId);
     const pipe = state.pipes.get(spec.pipe_id);
-    if (pipe) spec.position_fraction = fractionAlong(pipe, svgPoint(event));
+    if (pipe) {
+      const f = fractionAlong(pipe, svgPoint(event));
+      spec.position_fraction = snapOn(event) ? Math.min(0.95, Math.max(0.05, Math.round(f * 20) / 20)) : f; // 5% steps
+    }
     state.drag.moved = true;
     showDraft();
     return;
   }
   const spec = state.draft.sensors.find((s) => s.sensor_id === state.drag.id);
-  Object.assign(spec, svgPoint(event));
+  Object.assign(spec, snapPoint(svgPoint(event), event, spec));
   state.drag.moved = true;
   showDraft();
 }
@@ -1975,7 +2006,10 @@ function setupEditor() {
   root.addEventListener("click", onCanvasClick);
   root.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", () => {
+    const wasDragging = Boolean(state.drag?.moved);
     state.drag = null;
+    state.snapGuides = [];
+    if (wasDragging && state.editing) showDraft(); // clear the snap guides
   });
 }
 

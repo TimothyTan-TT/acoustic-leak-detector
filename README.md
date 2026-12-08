@@ -66,7 +66,8 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   height, branch lengths, risers 1-3, pumps 1-3), or copy/paste the layout as JSON. *Floor tools*
   copy a whole floor (sensors, pipes, taps) any number of times, renumbering ids and units and
   joining the risers, and *Add riser* adds a wing with its base node, branches and units, a set gap (editable) to the right of the last wing.
-  *Add pump* places a pump; select it to set it on standby. Quick adds: *+ Floor on top* /
+  *Add pump* places a pump; select it to set it on standby. *Snap* (on by default) lines dragged
+  sensors up with other sensors, else a 10 px grid, and moves taps in 5% steps; hold Alt to place freely. Quick adds: *+ Floor on top* /
   *− Top floor*; the sensor tool dropped on a pipe splits it (taps stay put), and on an empty
   spot pipes the new sensor to the nearest one; new sensors and taps are named after their
   floor and unit; a selected pipe can *Spread evenly* N taps, and *Add taps to branches
