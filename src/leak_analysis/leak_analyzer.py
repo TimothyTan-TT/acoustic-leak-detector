@@ -49,10 +49,9 @@ class LeakAnalyzer:
         (``ANTHROPIC_API_KEY``), and from a template otherwise.
         """
         path = model_path or Path(os.environ.get(cls.MODEL_PATH_ENV, cls.DEFAULT_MODEL_PATH))
-        if path.exists():
-            classifier = LeakClassifier.load(path)
-        else:
-            logger.info("No model at %s; training a new one", path)
+        classifier = cls._load_compatible(path)
+        if classifier is None:
+            logger.info("No up-to-date model at %s; training a new one", path)
             classifier, _ = ModelTrainer().train()
             classifier.save(path)
         template = TemplateSummaryGenerator()
@@ -60,6 +59,16 @@ class LeakAnalyzer:
             ClaudeSummaryGenerator(fallback=template) if os.environ.get("ANTHROPIC_API_KEY") else template
         )
         return cls(classifier, generator)
+
+    @staticmethod
+    def _load_compatible(path: Path) -> LeakClassifier | None:
+        if not path.exists():
+            return None
+        try:
+            return LeakClassifier.load(path)
+        except ValueError as error:
+            logger.warning("Ignoring saved model: %s", error)
+            return None
 
     def model_info(self) -> ModelInfo | None:
         """Facts about the classifier, for display on the dashboard."""

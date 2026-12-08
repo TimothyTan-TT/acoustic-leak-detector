@@ -17,7 +17,8 @@ from leak_analysis.model.model_info import ModelInfo
 class LeakClassifier:
     """Predicts the event class and, for leaks, how intense the leak is."""
 
-    FORMAT_VERSION = 1
+    # Bump whenever the training data or features change, so stale saved models are retrained.
+    FORMAT_VERSION = 2
 
     def __init__(self, n_estimators: int = 200, seed: int = 0) -> None:
         self._classifier = RandomForestClassifier(

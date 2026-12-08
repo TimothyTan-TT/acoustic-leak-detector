@@ -11,6 +11,7 @@ from leak_analysis.domain.scenario_spec import ScenarioSpec
 from leak_analysis.domain.sensor_event import SensorEvent
 from leak_analysis.domain.sensor_placement import SensorPlacement
 from leak_analysis.domain.sensor_reading import SensorReading
+from leak_analysis.simulation.building_noise_mixer import BuildingNoiseMixer
 
 FloatArray = NDArray[np.float64]
 
@@ -21,7 +22,8 @@ class WaveformSynthesizer:
     The acoustic model is a deliberate simplification (an assumption, not
     measured data): a source emits a band-limited signal that travels along
     the pipe at ``wave_speed_m_s``, arriving later and quieter at sensors
-    further away. Every sensor also hears its own ambient noise floor.
+    further away. Every sensor also hears its own ambient noise floor, plus
+    any building noise (pump, traffic, aircon) the scenario asks for.
     """
 
     AMBIENT_NOISE_STD = 0.003
@@ -47,6 +49,7 @@ class WaveformSynthesizer:
         self._n_samples = round(sample_rate_hz * duration_s)
         self._wave_speed_m_s = wave_speed_m_s
         self._rng = np.random.default_rng(seed)
+        self._building_noise = BuildingNoiseMixer(sample_rate_hz, self._rng)
 
     @property
     def sample_rate_hz(self) -> int:
@@ -77,7 +80,11 @@ class WaveformSynthesizer:
         readings: list[SensorReading] = []
         building_hum = self._building_hum()
         for sensor in sensors:
-            samples = self._ambient() + building_hum
+            # Building noise reaches each sensor by its own path, so it is drawn per sensor.
+            building = self._building_noise.noise(
+                scenario.building_noise, self._n_samples, scenario.building_noise_level
+            )
+            samples = self._ambient() + building_hum + building
             if source is not None and scenario.source_position_m is not None:
                 distance = abs(sensor.position_m - scenario.source_position_m)
                 samples = samples + self._propagate(source, distance, max_delay)

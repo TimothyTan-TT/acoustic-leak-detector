@@ -4,6 +4,7 @@ from typing import ClassVar, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from leak_analysis.domain.building_noise import BuildingNoise
 from leak_analysis.domain.fault_kind import FaultKind
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.noise_source import NoiseSource
@@ -16,6 +17,8 @@ class ScenarioSpec(BaseModel):
     with intensity up to ``SMALL_LEAK_MAX_INTENSITY`` are small and above it are
     large; use :meth:`leak` to pick the kind from the intensity.
     ``source_position_m`` is where the leak or noise source sits on the pipe run.
+    ``building_noise`` adds steady plant or street noise to every sensor, scaled
+    by ``building_noise_level`` (1.0 is a typical level).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -28,6 +31,8 @@ class ScenarioSpec(BaseModel):
     noise_source: NoiseSource | None = None
     faulty_sensor_id: str | None = None
     fault_kind: FaultKind | None = None
+    building_noise: tuple[BuildingNoise, ...] = ()
+    building_noise_level: float = Field(default=1.0, ge=0.0, le=3.0)
 
     @classmethod
     def leak(
@@ -36,6 +41,7 @@ class ScenarioSpec(BaseModel):
         source_position_m: float,
         faulty_sensor_id: str | None = None,
         fault_kind: FaultKind | None = None,
+        building_noise: tuple[BuildingNoise, ...] = (),
     ) -> "ScenarioSpec":
         """Build a leak scenario whose size follows from its intensity."""
         kind = LeakKind.SMALL_LEAK if intensity <= cls.SMALL_LEAK_MAX_INTENSITY else LeakKind.LARGE_LEAK
@@ -45,6 +51,7 @@ class ScenarioSpec(BaseModel):
             source_position_m=source_position_m,
             faulty_sensor_id=faulty_sensor_id,
             fault_kind=fault_kind,
+            building_noise=building_noise,
         )
 
     @model_validator(mode="after")

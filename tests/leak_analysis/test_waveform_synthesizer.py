@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+from leak_analysis.domain.building_noise import BuildingNoise
+from leak_analysis.domain.fault_kind import FaultKind
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.scenario_spec import ScenarioSpec
 from leak_analysis.domain.sensor_placement import SensorPlacement
@@ -36,3 +38,22 @@ def test_unknown_faulty_sensor_rejected(sensors: list[SensorPlacement]) -> None:
 def test_rejects_negative_attenuation() -> None:
     with pytest.raises(ValueError, match="attenuation"):
         WaveformSynthesizer(attenuation_per_m=-0.1)
+
+
+def test_building_noise_raises_level_on_every_sensor(sensors: list[SensorPlacement]) -> None:
+    quiet = WaveformSynthesizer(seed=8).synthesize(ScenarioSpec(kind=LeakKind.NO_LEAK), sensors, "e", "p")
+    noisy_spec = ScenarioSpec(kind=LeakKind.NO_LEAK, building_noise=(BuildingNoise.PUMP, BuildingNoise.TRAFFIC))
+    noisy = WaveformSynthesizer(seed=8).synthesize(noisy_spec, sensors, "e", "p")
+    for before, after in zip(quiet.readings, noisy.readings, strict=True):
+        assert np.std(after.samples) > 3 * np.std(before.samples)
+
+
+def test_dead_sensor_hears_no_building_noise(sensors: list[SensorPlacement]) -> None:
+    spec = ScenarioSpec(
+        kind=LeakKind.NO_LEAK,
+        faulty_sensor_id="A",
+        fault_kind=FaultKind.FLAT_LINE,
+        building_noise=tuple(BuildingNoise),
+    )
+    event = WaveformSynthesizer(seed=9).synthesize(spec, sensors, "e", "p")
+    assert np.ptp(event.readings[0].samples) == 0.0

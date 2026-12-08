@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from leak_analysis.domain.analysis_result import AnalysisResult
+from leak_analysis.domain.building_noise import BuildingNoise
 from leak_analysis.domain.fault_kind import FaultKind
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.noise_source import NoiseSource
@@ -100,3 +101,50 @@ def test_load_default_trains_and_caches(tmp_path: Path, monkeypatch: pytest.Monk
     assert path.exists()
     assert analyzer.model_info() is not None
     assert LeakAnalyzer.load_default(path).model_info() == analyzer.model_info()
+
+
+def test_load_default_retrains_outdated_model(
+    trained_classifier: LeakClassifier, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "old.joblib"
+    trained_classifier.save(path)
+    monkeypatch.setattr(LeakClassifier, "FORMAT_VERSION", LeakClassifier.FORMAT_VERSION + 1)
+    original = model_trainer.ModelTrainer.__init__
+
+    def small(self, n_events=80, n_estimators=10, seed=2):  # type: ignore[no-untyped-def]
+        original(self, n_events=80, n_estimators=10, seed=2)
+
+    monkeypatch.setattr(model_trainer.ModelTrainer, "__init__", small)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    analyzer = LeakAnalyzer.load_default(path)
+    assert analyzer.model_info() is not None
+    assert analyzer.model_info().seed == 2  # type: ignore[union-attr]
+    assert LeakClassifier.load(path).info == analyzer.model_info()
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_running_water_under_building_noise_on_upvc_is_false_alarm(
+    analyzer: LeakAnalyzer, sensors: list[SensorPlacement], seed: int
+) -> None:
+    spec = ScenarioSpec(
+        kind=LeakKind.BACKGROUND_NOISE,
+        intensity=0.8,
+        source_position_m=12.0,
+        noise_source=NoiseSource.RUNNING_WATER,
+        building_noise=tuple(BuildingNoise),
+    )
+    event = WaveformSynthesizer(seed=seed, attenuation_per_m=0.09).synthesize(spec, sensors, "evt", "pipe-1")
+    result = analyzer.analyze(event, include_summary=False)
+    assert result.label is LeakKind.BACKGROUND_NOISE
+    assert not result.is_leak
+
+
+@pytest.mark.parametrize("intensity", [0.3, 0.8])
+def test_leak_under_building_noise_on_upvc_still_found(
+    analyzer: LeakAnalyzer, sensors: list[SensorPlacement], intensity: float
+) -> None:
+    spec = ScenarioSpec.leak(intensity, 8.0, building_noise=tuple(BuildingNoise))
+    event = WaveformSynthesizer(seed=31, attenuation_per_m=0.09).synthesize(spec, sensors, "evt", "pipe-1")
+    result = analyzer.analyze(event, include_summary=False)
+    assert result.label is spec.kind
+    assert result.primary_sensor_id == "A"

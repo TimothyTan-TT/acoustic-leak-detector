@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from leak_analysis.domain.building_noise import BuildingNoise
 from leak_analysis.domain.fault_kind import FaultKind
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.noise_source import NoiseSource
@@ -34,3 +35,11 @@ def test_fault_fields_go_together() -> None:
         ScenarioSpec(kind=LeakKind.NO_LEAK, faulty_sensor_id="A")
     spec = ScenarioSpec(kind=LeakKind.NO_LEAK, faulty_sensor_id="A", fault_kind=FaultKind.SPIKES)
     assert spec.fault_kind is FaultKind.SPIKES
+
+
+def test_building_noise_defaults_to_none_and_is_validated() -> None:
+    assert ScenarioSpec(kind=LeakKind.NO_LEAK).building_noise == ()
+    spec = ScenarioSpec.leak(0.3, 2.0, building_noise=(BuildingNoise.AIRCON,))
+    assert spec.building_noise == (BuildingNoise.AIRCON,)
+    with pytest.raises(ValidationError):
+        ScenarioSpec(kind=LeakKind.NO_LEAK, building_noise_level=5.0)
