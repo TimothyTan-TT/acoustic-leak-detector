@@ -12,6 +12,7 @@
   --offline: #6e7681;
   --fault: #d29922;
   --accent: #4c8dff;
+  --water: #3fa9f5;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -42,6 +43,10 @@ svg#network { width: 100%; height: auto; display: block; }
 /* Network drawing */
 .pipe { stroke: var(--pipe); stroke-width: 7; stroke-linecap: round; }
 .pipe.active { stroke: var(--pipe-active); }
+.wat { fill: none; stroke: var(--water); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 7 9; }
+.wat.idle { opacity: 0.25; }
+.wat.leaking { stroke-width: 3.5; opacity: 0.95; }
+.flow-label { fill: var(--water); font-size: 11px; font-weight: 600; }
 .pipe-hit { stroke: transparent; stroke-width: 18; cursor: crosshair; }
 .floor-label { fill: var(--muted); font-size: 13px; }
 .sensor-label { fill: var(--muted); font-size: 11px; pointer-events: none; }
@@ -156,3 +161,41 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 .sbar b { font-weight: 500; color: var(--muted); }
 .sbar span { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .drip, .bulb.alert-red, .bulb.alert-yellow { animation: none; } }
+
+/* Water flow, live feed, sensor health, heatmap */
+.water-swatch { width: 18px; height: 0; border-top: 3px dashed var(--water); display: inline-block; }
+.toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.heat { fill: none; stroke-width: 13; stroke-linecap: round; opacity: 0.55; pointer-events: none; }
+.heat-label { font-size: 10px; font-weight: 700; fill: var(--text); pointer-events: none; }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.live-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.health td { white-space: nowrap; padding: 5px 6px; }
+.health th { padding: 6px; }
+@media (max-width: 1300px) { .live-grid { grid-template-columns: 1fr; } }
+.swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.swatch.supply { background: var(--water); }
+.swatch.metered { background: #9aa7b4; }
+.swatch.lost { background: rgba(248, 81, 73, 0.6); }
+#flow-chart { width: 100%; height: auto; display: block; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-axis { fill: var(--muted); font-size: 11px; }
+.chart-supply { fill: none; stroke: var(--water); stroke-width: 2; }
+.chart-metered { fill: none; stroke: #9aa7b4; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.chart-gap { fill: rgba(248, 81, 73, 0.35); stroke: none; }
+.log .num { text-align: right; }
+.bar { position: relative; height: 8px; min-width: 70px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.bar > span { position: absolute; inset: 0 auto 0 0; background: var(--ok); border-radius: 4px; transition: width 0.4s; }
+.bar.warn > span { background: var(--yellow); }
+.bar.bad > span { background: var(--red); }
+.state-listening { color: var(--ok); font-weight: 600; }
+.state-leak { color: var(--red); font-weight: 600; }
+.state-offline { color: var(--offline); font-weight: 600; }
+.state-fault, .state-warn { color: var(--fault); font-weight: 600; }
+.signal { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; vertical-align: middle; margin-right: 6px; }
+.signal i { width: 3px; background: var(--line); border-radius: 1px; }
+.signal i.on { background: var(--ok); }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } .bar > span { transition: none; } }
+.health .bar { display: inline-block; width: 40px; min-width: 0; vertical-align: middle; margin-right: 6px; }
+.feed td { white-space: nowrap; }
