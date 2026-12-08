@@ -19,3 +19,5 @@ class SimulationOutcome(BaseModel):
     location_error_m: float | None
     note: str | None = None
     work_order: str | None = None
+    caused_leak_ids: list[str] = []
+    """Leaks this event started, e.g. pipes an earthquake cracked."""

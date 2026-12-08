@@ -29,7 +29,15 @@ class LeakLedger:
         """Leak flow in L/min for a simulated intensity (0.5 to 15 L/min, a demo guess)."""
         return round(0.5 + 14.5 * intensity, 1)
 
-    def add(self, leak_id: str, location: PipeLocation, intensity: float, work_order: str | None) -> None:
+    def add(  # noqa: PLR0917 - every field of a new leak
+        self,
+        leak_id: str,
+        location: PipeLocation,
+        intensity: float,
+        work_order: str | None,
+        tap_id: str | None = None,
+        cause: str | None = None,
+    ) -> None:
         if len(self._active) >= self.MAX_ACTIVE:
             self.repair(next(iter(self._active)))
         self._leak_counts[location.pipe_id] = self._leak_counts.get(location.pipe_id, 0) + 1
@@ -39,6 +47,8 @@ class LeakLedger:
             flow_lpm=self.flow_for(intensity),
             started_at=self._clock(),
             work_order=work_order,
+            tap_id=tap_id,
+            cause=cause,
         )
 
     def repair(self, leak_id: str) -> bool:

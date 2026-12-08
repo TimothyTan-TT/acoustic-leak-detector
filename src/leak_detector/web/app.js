@@ -199,6 +199,12 @@ function drawBuilding(bandLayer, labelLayer) {
 
 // Taps come from the building layout (state.network.taps, or the editor's draft). Each one is on
 // auto (the live feed opens it to match metered use) or turned on/off by the operator.
+function tapCenter(tap) {
+  const p = tapPoint(tap);
+  if (!p) return null;
+  return { x: p.x + p.dx + (p.dx ? 4 : 0), y: p.y + p.dy + (p.dy ? 4 : 0) };
+}
+
 function tapPoint(tap) {
   const pipe = state.pipes.get(tap.pipe_id);
   if (!pipe) return null;
@@ -235,7 +241,7 @@ function drawTaps(layer) {
     const p = tapPoint(tap);
     if (!p) continue;
     svg("line", { x1: p.x, y1: p.y, x2: p.x + p.dx, y2: p.y + p.dy, class: "tap-stub" }, layer);
-    const cx = p.x + p.dx + (p.dx ? 4 : 0), cy = p.y + p.dy + (p.dy ? 4 : 0);
+    const { x: cx, y: cy } = tapCenter(tap);
     tap.el = svg("circle", { cx, cy, r: 5.5, class: tapClass(tap) }, layer);
     tap.title = svg("title", {}, tap.el);
     tap.title.textContent = tapTitle(tap);
@@ -483,7 +489,7 @@ function draw() {
   state.leakAges = new Map();
   if (state.leaks && !state.editing) {
     for (const leak of state.leaks.active) {
-      const p = clearOfBulbs(leak.location);
+      const p = leakPoint(leak);
       if (!p) continue;
       const g = svg("g", { class: "active-leak" }, markerLayer);
       for (const [i, dx] of [-5, 0, 5].entries()) {
@@ -495,7 +501,7 @@ function draw() {
       age.textContent = leakAgeText(leak);
       state.leakAges.set(leak.leak_id, age);
       svg("title", {}, g).textContent =
-        `Active leak${leak.work_order ? ` (${leak.work_order})` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
+        `${leakName(leak)}${leak.work_order ? ` (${leak.work_order})` : leak.cause ? ` (after the ${leak.cause}, not yet inspected)` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
       g.addEventListener("click", (event) => {
         event.stopPropagation();
         repairLeak(leak.leak_id);
@@ -520,6 +526,15 @@ function draw() {
 
 // A leak right next to a sensor would hide under its bulb, so a click would hit the sensor instead.
 // Draw such a leak just outside the bulb, along its pipe.
+function leakPoint(leak) {
+  if (leak.tap_id) {
+    const tap = state.taps.find((t) => t.tap_id === leak.tap_id);
+    const c = tap && tapCenter(tap);
+    if (c) return c;
+  }
+  return clearOfBulbs(leak.location);
+}
+
 function clearOfBulbs(location) {
   const p = pointOn(location);
   const pipe = state.pipes.get(location.pipe_id);
@@ -580,8 +595,18 @@ function sensorName(id) {
   return sensor ? `${sensor.label} (${id})` : id;
 }
 
-function describeLocation(location) {
+function leakName(leak) {
+  return leak.tap_id ? `Leaking tap ${tapName(leak.tap_id)}` : "Active leak";
+}
+
+function tapName(tapId) {
+  const tap = (state.network?.taps ?? []).find((t) => t.tap_id === tapId);
+  return tap ? `${tap.label} (${tapId})` : tapId;
+}
+
+function describeLocation(location, tapId = null) {
   if (!location) return "n/a";
+  if (tapId) return `${esc(tapName(tapId))}, ${describeLocation(location)}`;
   const pipe = state.pipes.get(location.pipe_id);
   if (!pipe) return "a pipe that is no longer in the building";
   return `${location.offset_m.toFixed(1)} m from ${esc(pipe.start_sensor_id)} on ${esc(pipe.label)}`;
@@ -615,11 +640,11 @@ function renderReport(outcome) {
   const scenario = outcome.scenario;
   const analysis = outcome.analysis;
 
-  const simulated = `${pretty(scenario.event_type)}${scenario.event_type === "sensor_fault" ? "" : ` at intensity ${scenario.intensity.toFixed(2)}`}${scenario.fault_kind ? ` + ${pretty(scenario.fault_kind)} on ${scenario.faulty_sensor_id}` : ""}`;
+  const simulated = `${pretty(scenario.event_type)}${scenario.tap_id ? " at a tap" : ""}${scenario.event_type === "sensor_fault" ? "" : ` at intensity ${scenario.intensity.toFixed(2)}`}${scenario.fault_kind ? ` + ${pretty(scenario.fault_kind)} on ${scenario.faulty_sensor_id}` : ""}`;
 
   if (!analysis) {
     report.innerHTML = `<div class="banner unheard">${verdict.text}<small>${esc(outcome.note ?? "")}</small></div>
-      <dl class="facts"><dt>Simulated</dt><dd>${simulated}</dd><dt>Where</dt><dd>${describeLocation(scenario.location)}</dd></dl>`;
+      <dl class="facts"><dt>Simulated</dt><dd>${simulated}</dd><dt>Where</dt><dd>${describeLocation(scenario.location, scenario.tap_id)}</dd></dl>${crackNote(outcome)}`;
     return;
   }
 
@@ -644,13 +669,25 @@ function renderReport(outcome) {
       ${leakFacts}
       <dt>Estimated at</dt><dd>${describeLocation(analysis.estimated_location)}</dd>
       <dt>Simulated</dt><dd>${simulated}</dd>
-      <dt>Actually at</dt><dd>${describeLocation(scenario.location)}${errorText}</dd>
+      <dt>Actually at</dt><dd>${describeLocation(scenario.location, scenario.tap_id)}${errorText}</dd>
       <dt>Sensor faults</dt><dd>${faults}</dd>
     </dl>
     ${probRows ? `<div class="probs">${probRows}</div>` : ""}
+    ${crackNote(outcome)}
     <div class="summary" id="summary"><span class="muted">Writing AI summary…</span></div>`;
   appendSpectrum(report, analysis);
   appendWaveforms(report, outcome);
+}
+
+// A strong earthquake is not a leak itself, but it can crack pipes: say which ones are now leaking.
+function crackNote(outcome) {
+  const ids = outcome.caused_leak_ids ?? [];
+  if (!ids.length) return "";
+  const where = ids
+    .map((id) => state.leaks?.active.find((l) => l.leak_id === id))
+    .filter(Boolean)
+    .map((l) => esc(state.pipes.get(l.location.pipe_id)?.label ?? l.location.pipe_id));
+  return `<div class="banner leak crack">The shaking cracked ${ids.length === 1 ? "a pipe" : `${ids.length} pipes`}${where.length ? `: ${where.join(", ")}` : ""}. ${ids.length === 1 ? "It is" : "They are"} leaking now; see the red dots.</div>`;
 }
 
 function loudnessText(outcome) {
@@ -739,7 +776,7 @@ function renderLeakStrip(active) {
       chip.type = "button";
       chip.className = "leak-chip";
       const pipe = state.pipes.get(leak.location.pipe_id);
-      chip.append(`${pipe?.label ?? leak.location.pipe_id} · leaking `);
+      chip.append(`${leak.tap_id ? `Tap ${tapName(leak.tap_id)}` : pipe?.label ?? leak.location.pipe_id}${leak.cause ? ` (${leak.cause})` : ""} · leaking `);
       const b = document.createElement("b");
       b.textContent = durationText(leakMinutes(leak));
       chip.append(b);
@@ -896,7 +933,7 @@ function addLogRow(outcome) {
       : "–";
     const row = document.createElement("tr");
     row.innerHTML = `<td>${new Date(item.created_at).toLocaleTimeString()}</td>
-      <td>${pretty(item.scenario.event_type)}${item.scenario.event_type === "sensor_fault" ? "" : ` · ${item.scenario.intensity.toFixed(2)}`}</td>
+      <td>${pretty(item.scenario.event_type)}${item.scenario.tap_id ? " at tap" : ""}${item.scenario.event_type === "sensor_fault" ? "" : ` · ${item.scenario.intensity.toFixed(2)}`}${item.caused_leak_ids?.length ? ` · cracked ${item.caused_leak_ids.length}` : ""}</td>
       <td><span class="tag ${verdict.kind}${correct ? "" : " wrong"}" title="${correct ? "Matches the simulation" : "Does not match the simulation"}">${verdict.text}${item.work_order ? ` · ${item.work_order}` : ""}</span></td>
       <td>${confidence}</td><td>${loud}</td><td>${sensors}</td><td>${error}</td>`;
     body.appendChild(row);
@@ -914,7 +951,7 @@ async function runEvent(request) {
   $("#config-error").hidden = true;
   try {
     const outcome = await api("/api/simulations", { method: "POST", body: JSON.stringify({ ...conditions(), ...request }) });
-    loadLeaks();
+    await loadLeaks(); // before the report, which names any pipes an earthquake cracked
     const analysis = outcome.analysis;
     state.activePipeIds = new Set([outcome.scenario.location.pipe_id]);
     if (!analysis) {
@@ -965,9 +1002,13 @@ function readConfiguredRequest() {
     position_fraction: Number(form.get("position")) / 100,
     intensity: Number(form.get("intensity")) / 100,
   };
-  for (const key of ["event_type", "pipe_id", "faulty_sensor_id", "fault_kind"]) {
+  for (const key of ["event_type", "pipe_id", "tap_id", "faulty_sensor_id", "fault_kind"]) {
     const value = form.get(key);
     if (value) request[key] = value;
+  }
+  if (request.tap_id) {
+    delete request.pipe_id; // the tap decides where
+    delete request.position_fraction;
   }
   if (request.event_type === "sensor_fault") delete request.intensity;
   return request;
@@ -982,6 +1023,11 @@ function populatePipes() {
     option.textContent = `${pipe.label} (${pipe.length_m} m)`;
     pipeSelect.appendChild(option);
   }
+  const tapSelect = $("#tap-select");
+  const chosen = tapSelect.value;
+  tapSelect.replaceChildren(new Option("None: along a pipe", ""));
+  for (const tap of state.network.taps ?? []) tapSelect.appendChild(new Option(`${tap.label} (${tap.tap_id})`, tap.tap_id));
+  tapSelect.value = [...tapSelect.options].some((o) => o.value === chosen) ? chosen : "";
   updateFaultSensors();
 }
 
@@ -1365,6 +1411,7 @@ function runAtPipe(pipe, event) {
   const dy = b.y - a.y;
   const t = Math.min(0.98, Math.max(0.02, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   const request = readConfiguredRequest();
+  delete request.tap_id; // clicking a pipe places the event on the pipe
   request.pipe_id = pipe.pipe_id;
   request.position_fraction = Math.round(t * 1000) / 1000;
   if (request.faulty_sensor_id && ![pipe.start_sensor_id, pipe.end_sensor_id].includes(request.faulty_sensor_id)) {

@@ -13,6 +13,8 @@ class SimulationRequest(BaseModel):
 
     event_type: EventType | None = None
     pipe_id: str | None = None
+    tap_id: str | None = None
+    """Put the event at this tap (its pipe and position). Overrides pipe_id and position_fraction."""
     position_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
     intensity: float | None = Field(default=None, ge=0.0, le=1.0)
     faulty_sensor_id: str | None = None

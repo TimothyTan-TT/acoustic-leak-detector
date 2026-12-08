@@ -91,6 +91,12 @@ class PipeNetwork:
     def taps(self) -> list[Tap]:
         return list(self._taps.values())
 
+    def tap(self, tap_id: str) -> Tap:
+        try:
+            return self._taps[tap_id]
+        except KeyError as error:
+            raise KeyError(f"Unknown tap {tap_id}") from error
+
     def tap_state(self, tap_id: str) -> TapState:
         return self._tap_state[tap_id]
 

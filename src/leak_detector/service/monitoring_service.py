@@ -87,7 +87,13 @@ class MonitoringService:
                 self._check_fault_target(plan, run)
                 outcome = self._analyse(event_id, plan, run)
             if plan.event_type is EventType.LEAK:
-                self._ledger.add(outcome.event_id, plan.location, plan.intensity, outcome.work_order)
+                self._ledger.add(outcome.event_id, plan.location, plan.intensity, outcome.work_order, plan.tap_id)
+            caused = []
+            for i, (location, intensity) in enumerate(self._planner.quake_cracks(plan, self._network), start=1):
+                caused.append(leak_id := f"{event_id}-q{i}")
+                self._ledger.add(leak_id, location, intensity, None, cause="earthquake")
+            if caused:
+                outcome = outcome.model_copy(update={"caused_leak_ids": caused})
             self._remember(outcome)
             return outcome
 

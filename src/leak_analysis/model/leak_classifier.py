@@ -18,7 +18,7 @@ class LeakClassifier:
     """Predicts the event class and, for leaks, how intense the leak is."""
 
     # Bump whenever the training data or features change, so stale saved models are retrained.
-    FORMAT_VERSION = 2
+    FORMAT_VERSION = 3  # 3: thunderstorm, lightning and earthquake noise in training
 
     def __init__(self, n_estimators: int = 200, seed: int = 0) -> None:
         self._classifier = RandomForestClassifier(

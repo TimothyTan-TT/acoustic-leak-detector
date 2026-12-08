@@ -20,6 +20,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   every active leak, with how long it has been running, stay in the top bar on all tabs.
   Each red leak dot also shows its running time; click it to repair, and the AI estimate
   (dashed outline) and blinking sensors clear with it.
+- **Tap leaks and extreme noise**: about a third of random leaks happen at a tap (or pick a
+  tap under *Configure*); the leak is drawn on the tap. *Thunderstorm*, *Lightning* and
+  *Earthquake* events are loud, reach every sensor at once through the structure, and should
+  be judged false alarms; a strong earthquake (intensity 0.6+) also cracks one or two pipes.
 - **Controls**: click the building clock to set any time of day (flow history and the night-flow
   check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
   leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any

@@ -75,7 +75,8 @@ class WaveformSynthesizer:
         if scenario.faulty_sensor_id is not None and scenario.faulty_sensor_id not in ids:
             raise ValueError(f"unknown faulty sensor {scenario.faulty_sensor_id!r}")
 
-        max_delay = self._max_delay_samples(scenario, sensors)
+        structure_borne = scenario.noise_source is not None and scenario.noise_source.is_structure_borne
+        max_delay = 0 if structure_borne else self._max_delay_samples(scenario, sensors)
         source = self._source_signal(scenario, self._n_samples + max_delay)
         readings: list[SensorReading] = []
         building_hum = self._building_hum()
@@ -85,7 +86,10 @@ class WaveformSynthesizer:
                 scenario.building_noise, self._n_samples, scenario.building_noise_level
             )
             samples = self._ambient() + building_hum + building
-            if source is not None and scenario.source_position_m is not None:
+            if source is not None and structure_borne:
+                # Through the building, not along the pipe: no delay and nearly the same level everywhere.
+                samples = samples + self._rng.uniform(0.85, 1.15) * source
+            elif source is not None and scenario.source_position_m is not None:
                 distance = abs(sensor.position_m - scenario.source_position_m)
                 samples = samples + self._propagate(source, distance, max_delay)
             if sensor.sensor_id == scenario.faulty_sensor_id and scenario.fault_kind:
@@ -191,6 +195,39 @@ class WaveformSynthesizer:
                 depth = self._rng.uniform(0.3, 0.8)
                 envelope = 1.0 + depth * np.sin(2 * np.pi * rate * t + self._rng.uniform(0, 2 * np.pi))
                 return amplitude * flow * envelope
+            case _:
+                return self._extreme(source, intensity, length)
+
+    def _extreme(self, source: NoiseSource, intensity: float, length: int) -> FloatArray:
+        """Loud weather and ground noise. Assumptions, not measured data:
+
+        - thunder is a low rumble (30 to 250 Hz) that rolls in and dies away;
+        - lightning nearby is a sharp broadband crack followed by rumble;
+        - an earthquake is very low shaking (2 to 15 Hz) with pipes and fittings rattling on top.
+        Peaks stay below full scale so they are not mistaken for clipping faults.
+        """
+        t = np.arange(length) / self._sample_rate_hz
+        duration = length / self._sample_rate_hz
+        match source:
+            case NoiseSource.THUNDERSTORM:
+                rumble = self._band_noise(30.0, 250.0, length)
+                peak_at = self._rng.uniform(0.2, 0.6) * duration
+                envelope = np.exp(-(((t - peak_at) / (0.25 * duration)) ** 2))
+                rain = 0.15 * self._band_noise(1000.0, 3500.0, length)
+                out = rumble * (0.3 + envelope) + rain
+            case NoiseSource.LIGHTNING:
+                strike = int(self._rng.uniform(0.1, 0.5) * length)
+                crack = np.zeros(length)
+                tail = np.arange(length - strike) / self._sample_rate_hz
+                crack[strike:] = self._band_noise(200.0, 3800.0, length - strike) * np.exp(-tail / 0.01)
+                rumble = self._band_noise(30.0, 200.0, length) * np.where(t >= strike / self._sample_rate_hz, 0.5, 0.05)
+                out = 3.0 * crack + rumble
+            case _:
+                shake = self._band_noise(2.0, 15.0, length)
+                rattle = self._band_noise(150.0, 1500.0, length) * (0.3 + np.abs(shake) / 3.0)
+                out = shake + 0.4 * rattle
+        peak = 0.3 + 0.5 * intensity
+        return np.asarray(out / (float(np.max(np.abs(out))) + 1e-12) * peak, dtype=np.float64)
 
     def _apply_fault(self, samples: FloatArray, fault: FaultKind) -> FloatArray:
         match fault:

@@ -244,8 +244,14 @@
                 <option value="fan">Fan noise (false alarm)</option>
                 <option value="tapping">Tapping (false alarm)</option>
                 <option value="running_water">Running water (false alarm)</option>
+                <option value="thunderstorm">Thunderstorm (loud, false alarm)</option>
+                <option value="lightning">Lightning strike (loud, false alarm)</option>
+                <option value="earthquake">Earthquake (loud; a strong one cracks pipes)</option>
                 <option value="sensor_fault">Sensor fault</option>
               </select>
+            </label>
+            <label>Tap
+              <select name="tap_id" id="tap-select"><option value="">None: along a pipe</option></select>
             </label>
             <label>Pipe
               <select name="pipe_id" id="pipe-select"><option value="">Random</option></select>
@@ -270,6 +276,7 @@
                 <select name="faulty_sensor_id" id="fault-sensor-select"><option value="">Either pipe end</option></select>
               </label>
             </fieldset>
+            <p class="hint">Pick a tap to put the event at that tap (pipe and position are then ignored). Random events also place some leaks at taps. Thunder, lightning and earthquakes reach every sensor at once, which is how the AI tells them from a leak.</p>
             <button type="submit" class="primary">Run configured event</button>
             <p class="error" id="config-error" hidden></p>
           </form>

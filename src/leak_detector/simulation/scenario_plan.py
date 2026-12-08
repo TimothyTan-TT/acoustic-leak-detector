@@ -19,3 +19,5 @@ class ScenarioPlan(BaseModel):
     fault_kind: FaultKind | None = None
     material: PipeMaterial = PipeMaterial.COPPER
     background: tuple[BackgroundNoise, ...] = ()
+    tap_id: str | None = None
+    """The tap the event happens at, when it is at a tap rather than along the pipe."""

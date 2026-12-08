@@ -298,3 +298,4 @@ body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1.4fr) m
 #health-body tr.picked td { background: rgba(88, 166, 255, 0.08); }
 .manual-mark { color: var(--accent); font-size: 0.75rem; margin-left: 4px; }
 @media (max-width: 900px) { .health-grid { grid-template-columns: 1fr 1fr; } }
+.banner.crack { margin-top: 10px; font-size: 0.9rem; }
