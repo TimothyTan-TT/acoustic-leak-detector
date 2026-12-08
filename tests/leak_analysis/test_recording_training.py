@@ -2,7 +2,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tests.leak_analysis.wav_bytes import simulated_wav
 
 from leak_analysis.diagnostics.sensor_fault_detector import SensorFaultDetector
 from leak_analysis.domain.labelled_recording import LabelledRecording
@@ -15,6 +14,7 @@ from leak_analysis.model.recording_dataset_builder import RecordingDatasetBuilde
 from leak_analysis.recordings.audio_clip import AudioClip
 from leak_analysis.recordings.recording_store import RecordingStore
 from leak_analysis.recordings.wav_loader import WavLoader
+from tests.leak_analysis.wav_bytes import simulated_wav
 
 SPECS = {
     LeakKind.NO_LEAK: ScenarioSpec(kind=LeakKind.NO_LEAK),

@@ -2,7 +2,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tests.leak_analysis.wav_bytes import encode, simulated_wav
 
 from leak_analysis.domain.analysis_result import AnalysisResult
 from leak_analysis.domain.building_noise import BuildingNoise
@@ -20,6 +19,7 @@ from leak_analysis.recordings.recording_store import RecordingStore
 from leak_analysis.recordings.wav_loader import WavLoader
 from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
 from leak_analysis.summary.template_summary_generator import TemplateSummaryGenerator
+from tests.leak_analysis.wav_bytes import encode, simulated_wav
 
 
 @pytest.fixture

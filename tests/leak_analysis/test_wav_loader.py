@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
-from tests.leak_analysis.wav_bytes import encode
 
 from leak_analysis.recordings.wav_loader import WavLoader
+from tests.leak_analysis.wav_bytes import encode
 
 
 def _tone(rate: int, seconds: float = 1.0, hz: float = 1000.0) -> np.ndarray:
