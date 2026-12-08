@@ -14,7 +14,16 @@ const state = {
   busy: false,
   autoTimer: null,
   log: [],
+  editing: false,
+  draft: null, // { name, sensors, pipes } while the building editor is open
+  tool: "move",
+  selected: null, // { kind: "sensor" | "pipe", id }
+  pipeStart: null,
+  drag: null,
 };
+
+const esc = (text) =>
+  String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -52,6 +61,7 @@ function setNetwork(network) {
 
 function pointOn(location) {
   const pipe = state.pipes.get(location.pipe_id);
+  if (!pipe) return null;
   const a = state.sensors.get(pipe.start_sensor_id);
   const b = state.sensors.get(pipe.end_sensor_id);
   const t = Math.min(Math.max(location.offset_m / pipe.length_m, 0), 1);
@@ -76,6 +86,10 @@ function bulbClass(sensor) {
 function draw() {
   const root = $("#network");
   root.replaceChildren();
+  const maxX = Math.max(980, ...state.network.sensors.map((s) => s.x + 120));
+  const maxY = Math.max(600, ...state.network.sensors.map((s) => s.y + 80));
+  root.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
+  root.classList.toggle("editing", state.editing);
   const pipesLayer = svg("g", {}, root);
   const labelLayer = svg("g", {}, root);
   const markerLayer = svg("g", {}, root);
@@ -93,20 +107,27 @@ function draw() {
   for (const pipe of state.network.pipes) {
     const a = state.sensors.get(pipe.start_sensor_id);
     const b = state.sensors.get(pipe.end_sensor_id);
-    const active = state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
+    const selected = state.selected?.kind === "pipe" && state.selected.id === pipe.pipe_id;
+    const active = state.editing ? (selected ? " selected" : "") : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
     svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe${active}` }, pipesLayer);
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
     svg("title", {}, hit).textContent = `${pipe.label} · ${pipe.length_m} m (${pipe.pipe_id})`;
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (state.editing) onEditPipeClick(pipe);
+    });
   }
 
-  if (state.markers) {
+  if (state.markers && !state.editing) {
     const { estimate, truth, calm } = state.markers;
     if (truth) {
       const p = pointOn(truth);
+      if (p) {
       const ring = svg("circle", { cx: p.x, cy: p.y, r: 9, class: "marker-truth" }, markerLayer);
       svg("title", {}, ring).textContent = "Simulated source (ground truth)";
+      }
     }
-    if (estimate) {
+    if (estimate && pointOn(estimate)) {
       const p = pointOn(estimate);
       const size = 7;
       const diamond = svg(
@@ -122,9 +143,16 @@ function draw() {
   }
 
   for (const sensor of state.network.sensors) {
-    const bulb = svg("circle", { cx: sensor.x, cy: sensor.y, r: BULB_RADIUS, class: `bulb ${bulbClass(sensor)}` }, bulbLayer);
-    svg("title", {}, bulb).textContent = `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
-    bulb.addEventListener("click", () => cycleSensor(sensor));
+    const bulb = svg("circle", { cx: sensor.x, cy: sensor.y, r: BULB_RADIUS, class: `bulb ${state.editing ? editBulbClass(sensor) : bulbClass(sensor)}` }, bulbLayer);
+    svg("title", {}, bulb).textContent = state.editing
+      ? `${sensor.label} (${sensor.sensor_id})`
+      : `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
+    bulb.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (state.editing) onEditSensorClick(sensor);
+      else cycleSensor(sensor);
+    });
+    bulb.addEventListener("pointerdown", (event) => startDrag(event, sensor));
     svg("text", { x: sensor.x, y: sensor.y - 18, "text-anchor": "middle", class: "sensor-label" }, bulbLayer).textContent =
       sensor.sensor_id;
   }
@@ -175,7 +203,8 @@ function sensorName(id) {
 function describeLocation(location) {
   if (!location) return "n/a";
   const pipe = state.pipes.get(location.pipe_id);
-  return `${location.offset_m.toFixed(1)} m from ${pipe.start_sensor_id} on ${pipe.label}`;
+  if (!pipe) return "a pipe that is no longer in the building";
+  return `${location.offset_m.toFixed(1)} m from ${esc(pipe.start_sensor_id)} on ${esc(pipe.label)}`;
 }
 
 function alertInPanel(message) {
@@ -194,7 +223,7 @@ function renderDetected(outcome) {
   report.className = "report";
   report.innerHTML = `
     <div class="banner pending">Sound detected · AI analysing…
-      <small>Closest: ${sensorName(a.primary_sensor_id)} · Second: ${sensorName(a.secondary_sensor_id)}</small>
+      <small>Closest: ${esc(sensorName(a.primary_sensor_id))} · Second: ${esc(sensorName(a.secondary_sensor_id))}</small>
     </div>`;
   appendWaveforms(report, outcome);
 }
@@ -209,12 +238,12 @@ function renderReport(outcome) {
   const simulated = `${pretty(scenario.event_type)}${scenario.event_type === "sensor_fault" ? "" : ` at intensity ${scenario.intensity.toFixed(2)}`}${scenario.fault_kind ? ` + ${pretty(scenario.fault_kind)} on ${scenario.faulty_sensor_id}` : ""}`;
 
   if (!analysis) {
-    report.innerHTML = `<div class="banner unheard">${verdict.text}<small>${outcome.note ?? ""}</small></div>
+    report.innerHTML = `<div class="banner unheard">${verdict.text}<small>${esc(outcome.note ?? "")}</small></div>
       <dl class="facts"><dt>Simulated</dt><dd>${simulated}</dd><dt>Where</dt><dd>${describeLocation(scenario.location)}</dd></dl>`;
     return;
   }
 
-  const faults = analysis.sensor_faults.map((f) => `${f.sensor_id}: ${pretty(f.fault_kind)} (${f.detail})`).join("<br>") || "None";
+  const faults = analysis.sensor_faults.map((f) => esc(`${f.sensor_id}: ${pretty(f.fault_kind)} (${f.detail})`)).join("<br>") || "None";
   const probs = Object.entries(analysis.class_probabilities).sort((x, y) => y[1] - x[1]);
   const probRows = probs
     .map(([name, p], i) => `<div class="prob${i === 0 ? " top" : ""}"><span>${pretty(name)}</span><span class="bar"><span style="width:${(p * 100).toFixed(1)}%"></span></span><span class="val">${percent(p)}</span></div>`)
@@ -226,7 +255,7 @@ function renderReport(outcome) {
 
   report.innerHTML = `
     <div class="banner ${verdict.kind}">${verdict.text}
-      <small>Closest: ${sensorName(analysis.primary_sensor_id)} · Second: ${sensorName(analysis.secondary_sensor_id)}</small>
+      <small>Closest: ${esc(sensorName(analysis.primary_sensor_id))} · Second: ${esc(sensorName(analysis.secondary_sensor_id))}</small>
     </div>
     <dl class="facts">
       <dt>Confidence</dt><dd>${percent(analysis.confidence)}</dd>
@@ -251,7 +280,7 @@ function appendWaveforms(container, outcome) {
     const colour = id === analysis.primary_sensor_id ? "#f85149" : id === analysis.secondary_sensor_id ? "#e3b341" : "#8b98a5";
     const wrap = document.createElement("div");
     wrap.className = "wave";
-    wrap.innerHTML = `<div class="wave-title"><span class="dot" style="background:${colour}"></span>${sensorName(id)} · waveform</div>`;
+    wrap.innerHTML = `<div class="wave-title"><span class="dot" style="background:${colour}"></span>${esc(sensorName(id))} · waveform</div>`;
     const canvas = document.createElement("canvas");
     wrap.appendChild(canvas);
     container.appendChild(wrap);
@@ -366,7 +395,8 @@ async function runEvent(request) {
 }
 
 function setButtonsDisabled(disabled) {
-  for (const button of document.querySelectorAll("button")) button.disabled = disabled;
+  for (const button of document.querySelectorAll("#simulate-card button")) button.disabled = disabled;
+  $("#btn-edit").disabled = disabled || state.editing;
 }
 
 function readConfiguredRequest() {
@@ -383,16 +413,21 @@ function readConfiguredRequest() {
   return request;
 }
 
-function populateForm() {
+function populatePipes() {
   const pipeSelect = $("#pipe-select");
+  pipeSelect.replaceChildren(new Option("Random", ""));
   for (const pipe of state.network.pipes) {
     const option = document.createElement("option");
     option.value = pipe.pipe_id;
     option.textContent = `${pipe.label} (${pipe.length_m} m)`;
     pipeSelect.appendChild(option);
   }
-  pipeSelect.addEventListener("change", updateFaultSensors);
   updateFaultSensors();
+}
+
+function populateForm() {
+  populatePipes();
+  $("#pipe-select").addEventListener("change", updateFaultSensors);
   const form = $("#config-form");
   form.position.addEventListener("input", () => ($("#position-out").textContent = `${form.position.value}%`));
   form.intensity.addEventListener("input", () => ($("#intensity-out").textContent = (form.intensity.value / 100).toFixed(2)));
@@ -426,6 +461,273 @@ async function loadModelInfo() {
   }
 }
 
+// ---- Building editor -----------------------------------------------------------
+const PX_PER_M = 20; // guess for a new pipe's default length from its drawn length
+
+const TOOL_HINTS = {
+  move: "Drag sensors to move them. Click a sensor or pipe to rename it or set the pipe's length.",
+  sensor: "Click an empty spot to add a sensor there.",
+  pipe: "Click one sensor, then another, to lay a pipe between them.",
+  delete: "Click a sensor (and its pipes) or a pipe to remove it.",
+};
+
+function editBulbClass(sensor) {
+  const selected = state.selected?.kind === "sensor" && state.selected.id === sensor.sensor_id;
+  return `edit${selected ? " selected" : ""}${state.pipeStart === sensor.sensor_id ? " pending" : ""}`;
+}
+
+function showDraft() {
+  const d = state.draft;
+  state.network = { sensors: d.sensors.map((s) => ({ ...s, status: "edit" })), pipes: d.pipes };
+  state.sensors = new Map(state.network.sensors.map((s) => [s.sensor_id, s]));
+  state.pipes = new Map(d.pipes.map((p) => [p.pipe_id, p]));
+  draw();
+  renderSelection();
+  $("#draft-stats").textContent = `${d.sensors.length} sensors · ${d.pipes.length} pipes`;
+}
+
+async function openEditor() {
+  setAuto(false);
+  $("#auto-toggle").checked = false;
+  try {
+    const layout = await api("/api/layout");
+    state.draft = structuredClone(layout);
+  } catch (error) {
+    alertInPanel(`Could not load the building: ${error.message}`);
+    return;
+  }
+  state.editing = true;
+  state.selected = null;
+  state.pipeStart = null;
+  $("#editor-card").hidden = false;
+  $("#simulate-card").hidden = true;
+  $("#btn-edit").textContent = "Editing building…";
+  $("#btn-edit").disabled = true;
+  $("#layout-name").value = state.draft.name;
+  setEditorError("");
+  setTool("move");
+  showDraft();
+}
+
+async function closeEditor() {
+  state.editing = false;
+  state.draft = null;
+  state.selected = null;
+  state.pipeStart = null;
+  state.alert = null;
+  state.markers = null;
+  state.activePipeIds = new Set();
+  $("#editor-card").hidden = true;
+  $("#simulate-card").hidden = false;
+  $("#btn-edit").textContent = "Edit building";
+  $("#btn-edit").disabled = false;
+  setNetwork(await api("/api/network"));
+  populatePipes();
+}
+
+function setTool(tool) {
+  state.tool = tool;
+  state.pipeStart = null;
+  for (const button of document.querySelectorAll("[data-tool]")) button.classList.toggle("on", button.dataset.tool === tool);
+  $("#tool-hint").textContent = TOOL_HINTS[tool];
+  if (state.editing) showDraft();
+}
+
+function setEditorError(message) {
+  $("#editor-error").textContent = message;
+  $("#editor-error").hidden = !message;
+}
+
+function nextId(prefix, taken) {
+  let n = 1;
+  while (taken.has(`${prefix}${n}`)) n++;
+  return `${prefix}${n}`;
+}
+
+function svgPoint(event) {
+  const root = $("#network");
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(root.getScreenCTM().inverse());
+  const box = root.viewBox.baseVal;
+  return { x: Math.round(Math.min(Math.max(point.x, 20), box.width - 20)), y: Math.round(Math.min(Math.max(point.y, 30), box.height - 20)) };
+}
+
+function onCanvasClick(event) {
+  if (!state.editing || event.target !== $("#network")) return;
+  if (state.tool === "sensor") {
+    const { x, y } = svgPoint(event);
+    const id = nextId("S", new Set(state.draft.sensors.map((s) => s.sensor_id)));
+    state.draft.sensors.push({ sensor_id: id, label: `Sensor ${id}`, x, y });
+    state.selected = { kind: "sensor", id };
+  } else {
+    state.selected = null;
+    state.pipeStart = null;
+  }
+  showDraft();
+}
+
+function onEditSensorClick(sensor) {
+  const d = state.draft;
+  const id = sensor.sensor_id;
+  if (state.tool === "delete") {
+    d.sensors = d.sensors.filter((s) => s.sensor_id !== id);
+    d.pipes = d.pipes.filter((p) => p.start_sensor_id !== id && p.end_sensor_id !== id);
+    state.selected = null;
+  } else if (state.tool === "pipe") {
+    if (!state.pipeStart || state.pipeStart === id) {
+      state.pipeStart = state.pipeStart === id ? null : id;
+    } else {
+      const start = state.pipeStart;
+      const exists = d.pipes.some((p) => new Set([p.start_sensor_id, p.end_sensor_id, start, id]).size === 2);
+      if (exists) {
+        setEditorError(`A pipe already joins ${start} and ${id}.`);
+      } else {
+        const a = state.sensors.get(start);
+        const length = Math.max(1, Math.round((Math.hypot(a.x - sensor.x, a.y - sensor.y) / PX_PER_M) * 2) / 2);
+        const pipeId = nextId("PIPE-", new Set(d.pipes.map((p) => p.pipe_id)));
+        d.pipes.push({ pipe_id: pipeId, label: `Pipe ${start} to ${id}`, start_sensor_id: start, end_sensor_id: id, length_m: length });
+        state.selected = { kind: "pipe", id: pipeId };
+        setEditorError("");
+      }
+      state.pipeStart = null;
+    }
+  } else {
+    state.selected = { kind: "sensor", id };
+  }
+  showDraft();
+}
+
+function onEditPipeClick(pipe) {
+  if (state.tool === "delete") {
+    state.draft.pipes = state.draft.pipes.filter((p) => p.pipe_id !== pipe.pipe_id);
+    state.selected = null;
+  } else {
+    state.selected = { kind: "pipe", id: pipe.pipe_id };
+  }
+  showDraft();
+}
+
+function startDrag(event, sensor) {
+  if (!state.editing || state.tool !== "move") return;
+  event.preventDefault();
+  state.drag = { id: sensor.sensor_id, moved: false };
+  state.selected = { kind: "sensor", id: sensor.sensor_id };
+}
+
+function onDragMove(event) {
+  if (!state.drag) return;
+  const spec = state.draft.sensors.find((s) => s.sensor_id === state.drag.id);
+  Object.assign(spec, svgPoint(event));
+  state.drag.moved = true;
+  showDraft();
+}
+
+function renderSelection() {
+  const box = $("#editor-selection");
+  const sel = state.selected;
+  const item = sel?.kind === "sensor"
+    ? state.draft.sensors.find((s) => s.sensor_id === sel.id)
+    : sel?.kind === "pipe" ? state.draft.pipes.find((p) => p.pipe_id === sel.id) : null;
+  if (!item) {
+    box.innerHTML = `<p class="muted">Nothing selected.</p>`;
+    return;
+  }
+  const lengthField = sel.kind === "pipe"
+    ? `<label>Length (m)<input type="number" id="sel-length" min="0.5" max="500" step="0.5" value="${item.length_m}"></label>
+       <p class="muted">Joins ${esc(item.start_sensor_id)} and ${esc(item.end_sensor_id)}. Length drives the acoustics; the drawing is only a schematic.</p>`
+    : `<p class="muted">Position ${Math.round(item.x)}, ${Math.round(item.y)} on the drawing.</p>`;
+  box.innerHTML = `<p><strong>${sel.kind === "pipe" ? "Pipe" : "Sensor"} ${esc(sel.id)}</strong></p>
+    <label>Label<input type="text" id="sel-label" maxlength="60" value="${esc(item.label)}"></label>${lengthField}`;
+  $("#sel-label").addEventListener("input", (e) => {
+    item.label = e.target.value;
+  });
+  $("#sel-length")?.addEventListener("input", (e) => {
+    const value = Number(e.target.value);
+    if (value > 0) item.length_m = value;
+  });
+}
+
+function describeError(error) {
+  return error.message.replace(/^\[|\]$/g, "").replace(/Value error, /g, "");
+}
+
+async function saveDraft() {
+  const d = state.draft;
+  d.name = $("#layout-name").value.trim() || "Custom building";
+  if (d.sensors.length < 2 || d.pipes.length < 1) {
+    setEditorError("A building needs at least two sensors and one pipe.");
+    return;
+  }
+  const piped = new Set(d.pipes.flatMap((p) => [p.start_sensor_id, p.end_sensor_id]));
+  const loose = d.sensors.filter((s) => !piped.has(s.sensor_id)).map((s) => s.sensor_id);
+  if (loose.length) {
+    setEditorError(`Connect or delete sensors without a pipe: ${loose.join(", ")}.`);
+    return;
+  }
+  try {
+    await api("/api/layout", { method: "PUT", body: JSON.stringify(d) });
+    await closeEditor();
+    alertInPanel(`Saved "${d.name}". New events use the edited building.`);
+  } catch (error) {
+    setEditorError(`Could not save: ${describeError(error)}`);
+  }
+}
+
+async function generateLayout(event) {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, Number(v)]));
+  try {
+    state.draft = structuredClone(await api("/api/layout/generate", { method: "POST", body: JSON.stringify(body) }));
+    $("#layout-name").value = state.draft.name;
+    state.selected = null;
+    setEditorError("");
+    showDraft();
+  } catch (error) {
+    setEditorError(`Could not generate: ${describeError(error)}`);
+  }
+}
+
+async function copyLayout() {
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(state.draft, null, 2));
+    setEditorError("");
+    $("#tool-hint").textContent = "Layout JSON copied.";
+  } catch {
+    $("#layout-json").value = JSON.stringify(state.draft, null, 2);
+    $("#json-details").open = true;
+  }
+}
+
+function importLayout() {
+  try {
+    const layout = JSON.parse($("#layout-json").value);
+    if (!Array.isArray(layout.sensors) || !Array.isArray(layout.pipes)) throw new Error("expected sensors and pipes lists");
+    state.draft = { name: layout.name ?? "Imported building", sensors: layout.sensors, pipes: layout.pipes };
+    $("#layout-name").value = state.draft.name;
+    state.selected = null;
+    setEditorError("");
+    showDraft();
+  } catch (error) {
+    setEditorError(`Could not read that JSON: ${error.message}`);
+  }
+}
+
+function setupEditor() {
+  $("#btn-edit").addEventListener("click", openEditor);
+  $("#btn-cancel-edit").addEventListener("click", closeEditor);
+  $("#btn-save-layout").addEventListener("click", saveDraft);
+  $("#generate-form").addEventListener("submit", generateLayout);
+  $("#btn-copy-layout").addEventListener("click", copyLayout);
+  $("#btn-import-layout").addEventListener("click", importLayout);
+  for (const button of document.querySelectorAll("[data-tool]")) button.addEventListener("click", () => setTool(button.dataset.tool));
+  const root = $("#network");
+  root.addEventListener("click", onCanvasClick);
+  root.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", () => {
+    state.drag = null;
+  });
+}
+
 async function main() {
   setNetwork(await api("/api/network"));
   populateForm();
@@ -436,6 +738,7 @@ async function main() {
   });
   $("#auto-toggle").addEventListener("change", (event) => setAuto(event.target.checked));
   $("#auto-interval").addEventListener("change", () => setAuto($("#auto-toggle").checked));
+  setupEditor();
   loadModelInfo();
 }
 

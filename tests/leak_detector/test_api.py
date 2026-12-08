@@ -58,3 +58,22 @@ def test_unknown_event_summary(client: TestClient) -> None:
 
 def test_model(client: TestClient) -> None:
     assert client.get("/api/model").json()["model_type"] == "fake"
+
+
+def test_layout_edit_and_generate(client: TestClient) -> None:
+    layout = client.get("/api/layout").json()
+    layout["sensors"].append({"sensor_id": "S1", "label": "Garden tap", "x": 900, "y": 560})
+    layout["pipes"].append(
+        {"pipe_id": "PS1", "label": "Garden line", "start_sensor_id": "PUMP", "end_sensor_id": "S1", "length_m": 30}
+    )
+    assert client.put("/api/layout", json=layout).status_code == 200
+    assert len(client.get("/api/network").json()["sensors"]) == 18
+    outcome = client.post("/api/simulations", json={"event_type": "leak", "pipe_id": "PS1"}).json()
+    assert outcome["listening_sensor_ids"] == ["PUMP", "S1"]
+
+    layout["pipes"].append(dict(layout["pipes"][-1], pipe_id="PS2"))
+    assert client.put("/api/layout", json=layout).status_code == 422
+
+    generated = client.post("/api/layout/generate", json={"floors": 6}).json()
+    assert len(generated["sensors"]) == 25
+    assert client.post("/api/layout/generate", json={"floors": 0}).status_code == 422

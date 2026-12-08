@@ -1,0 +1,13 @@
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class LayoutParameters(BaseModel):
+    """Inputs for generating a riser-and-branches building. Defaults are demo guesses."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    floors: int = Field(default=4, ge=1, le=10)
+    storey_m: float = Field(default=12.0, ge=1, le=100)
+    west_branch_m: float = Field(default=15.0, ge=1, le=200)
+    east_inner_m: float = Field(default=18.0, ge=1, le=200)
+    east_outer_m: float = Field(default=22.0, ge=1, le=200)

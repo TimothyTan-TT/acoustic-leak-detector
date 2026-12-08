@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
 from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.building.layout_store import LayoutStore
+from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
@@ -22,10 +24,19 @@ class MonitoringService:
 
     HISTORY_SIZE = 50
 
-    def __init__(self, network: PipeNetwork, planner: ScenarioPlanner, gateway: AnalysisGateway) -> None:
+    def __init__(
+        self,
+        network: PipeNetwork,
+        planner: ScenarioPlanner,
+        gateway: AnalysisGateway,
+        store: LayoutStore | None = None,
+        layout_name: str = "Demo building",
+    ) -> None:
         self._network = network
+        self._layout_name = layout_name
         self._planner = planner
         self._gateway = gateway
+        self._store = store or LayoutStore(None)
         self._history: OrderedDict[str, SimulationOutcome] = OrderedDict()
         self._summaries: dict[str, EventSummary] = {}
         self._lock = threading.Lock()
@@ -34,10 +45,23 @@ class MonitoringService:
     def network(self) -> PipeNetwork:
         return self._network
 
+    def layout(self) -> BuildingLayout:
+        with self._lock:
+            return self._network.to_layout(self._layout_name)
+
+    def replace_layout(self, layout: BuildingLayout) -> None:
+        """Swap in an edited building. Sensors that keep their id keep their status."""
+        network = PipeNetwork.from_layout(layout)
+        with self._lock:
+            network.copy_statuses_from(self._network)
+            self._network = network
+            self._layout_name = layout.name
+            self._store.save(layout)
+
     def simulate(self, request: SimulationRequest) -> SimulationOutcome:
         """Plan an event, let the two bracketing sensors 'hear' it, and analyse the result."""
         with self._lock:
-            plan = self._planner.plan(request)
+            plan = self._planner.plan(request, self._network)
             run = self._network.run_for(plan.location)
             event_id = uuid.uuid4().hex[:12]
             if run is None:

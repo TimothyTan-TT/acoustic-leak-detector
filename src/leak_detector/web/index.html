@@ -20,7 +20,7 @@
     <div class="main-col">
     <section class="card map-card">
       <div class="card-head">
-        <h2>Pipe network</h2>
+        <h2>Pipe network <button type="button" id="btn-edit" class="small">Edit building</button></h2>
         <ul class="legend">
           <li><span class="dot ok"></span>Listening</li>
           <li><span class="dot red"></span>Closest sensor</li>
@@ -30,7 +30,7 @@
         </ul>
       </div>
       <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
-      <p class="hint">Click a sensor to take it offline, bring it back, or clear a fault.</p>
+      <p class="hint">Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
 
     <section class="card log-card">
@@ -43,7 +43,48 @@
     </div>
 
     <aside class="side">
-      <section class="card">
+      <section class="card" id="editor-card" hidden>
+        <h2>Edit building <span class="muted" id="draft-stats"></span></h2>
+        <div class="tools" role="group" aria-label="Editing tool">
+          <button type="button" data-tool="move">Select / move</button>
+          <button type="button" data-tool="sensor">Add sensor</button>
+          <button type="button" data-tool="pipe">Add pipe</button>
+          <button type="button" data-tool="delete">Delete</button>
+        </div>
+        <p class="hint" id="tool-hint"></p>
+        <div id="editor-selection" class="form"></div>
+        <div class="form">
+          <label>Building name<input type="text" id="layout-name" maxlength="80"></label>
+        </div>
+        <div class="row actions">
+          <button type="button" id="btn-save-layout" class="primary">Save building</button>
+          <button type="button" id="btn-cancel-edit">Cancel</button>
+        </div>
+        <p class="error" id="editor-error" hidden></p>
+        <details>
+          <summary>Start from a generated block</summary>
+          <form id="generate-form" class="form grid2">
+            <label>Floors<input type="number" name="floors" min="1" max="10" value="4"></label>
+            <label>Storey riser (m)<input type="number" name="storey_m" min="1" step="0.5" value="12"></label>
+            <label>West branch (m)<input type="number" name="west_branch_m" min="1" step="0.5" value="15"></label>
+            <label>East inner (m)<input type="number" name="east_inner_m" min="1" step="0.5" value="18"></label>
+            <label>East outer (m)<input type="number" name="east_outer_m" min="1" step="0.5" value="22"></label>
+            <button type="submit">Generate (replaces the saved building)</button>
+          </form>
+        </details>
+        <details id="json-details">
+          <summary>Copy or paste layout JSON</summary>
+          <div class="form">
+            <textarea id="layout-json" rows="6" placeholder="Paste a layout here"></textarea>
+            <div class="row">
+              <button type="button" id="btn-copy-layout">Copy current</button>
+              <button type="button" id="btn-import-layout">Load pasted JSON</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" id="simulate-card">
         <h2>Simulate</h2>
         <div class="row">
           <button id="btn-random" class="primary">Random event</button>

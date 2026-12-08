@@ -1,10 +1,14 @@
+import os
 import random
+from pathlib import Path
 
 from fastapi import FastAPI
 
 from leak_detector.analysis.leak_analysis_gateway import LeakAnalysisGateway
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_store import LayoutStore
+from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 
@@ -12,12 +16,16 @@ from leak_detector.simulation.scenario_planner import ScenarioPlanner
 class AppBuilder:
     """Composition root: wires the demo building, simulator, AI analysis and web app."""
 
+    LAYOUT_PATH_ENV = "LEAK_DETECTOR_LAYOUT_PATH"
+    DEFAULT_LAYOUT_PATH = Path.home() / ".config" / "leak_detector" / "layout.json"
+
     def __init__(self, seed: int | None = None) -> None:
         self._seed = seed
 
     def build(self) -> FastAPI:
-        network = DemoBuildingFactory().create()
-        planner = ScenarioPlanner(network, random.Random(self._seed))
+        store = LayoutStore(Path(os.environ.get(self.LAYOUT_PATH_ENV, self.DEFAULT_LAYOUT_PATH)))
+        layout = store.load() or DemoBuildingFactory().create_layout()
+        planner = ScenarioPlanner(random.Random(self._seed))
         gateway = LeakAnalysisGateway.create_default(seed=self._seed)
-        service = MonitoringService(network, planner, gateway)
+        service = MonitoringService(PipeNetwork.from_layout(layout), planner, gateway, store, layout.name)
         return AppFactory(service).create()

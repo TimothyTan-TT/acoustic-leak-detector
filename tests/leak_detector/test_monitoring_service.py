@@ -1,5 +1,7 @@
 import pytest
 
+from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.service.unknown_event_error import UnknownEventError
@@ -60,3 +62,15 @@ def test_history_is_bounded(service: MonitoringService) -> None:
     for _ in range(MonitoringService.HISTORY_SIZE + 5):
         service.simulate(SimulationRequest(event_type=EventType.TAPPING))
     assert len(service.history()) == MonitoringService.HISTORY_SIZE
+
+
+def test_replacing_the_layout_keeps_matching_statuses(service: MonitoringService) -> None:
+    service.set_sensor_status("L1-W", SensorStatus.OFFLINE)
+    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=2))
+    service.replace_layout(layout)
+    assert service.layout().sensors == layout.sensors
+    assert service.network.status("L1-W") is SensorStatus.OFFLINE
+    outcome = service.simulate(SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L2-E2"))
+    assert outcome.analysis is not None
+    with pytest.raises(KeyError):
+        service.simulate(SimulationRequest(pipe_id="P-L4-E2"))

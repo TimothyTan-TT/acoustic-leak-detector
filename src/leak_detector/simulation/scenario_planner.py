@@ -29,21 +29,20 @@ class ScenarioPlanner:
     LEAK_INTENSITY_RANGE = (0.1, 1.0)
     NOISE_INTENSITY_RANGE = (0.2, 0.9)
 
-    def __init__(self, network: PipeNetwork, rng: random.Random | None = None) -> None:
-        self._network = network
+    def __init__(self, rng: random.Random | None = None) -> None:
         self._rng = rng or random.Random()
 
-    def plan(self, request: SimulationRequest) -> ScenarioPlan:
+    def plan(self, request: SimulationRequest, network: PipeNetwork) -> ScenarioPlan:
         event_type = request.event_type or self._random_event_type()
-        location = self._location(request)
+        location = self._location(request, network)
         intensity = self._intensity(event_type, request.intensity)
         faulty_sensor_id = request.faulty_sensor_id
         fault_kind = request.fault_kind
         if faulty_sensor_id is not None:
-            self._network.sensor(faulty_sensor_id)
+            network.sensor(faulty_sensor_id)
         if event_type is EventType.SENSOR_FAULT or faulty_sensor_id is not None or fault_kind is not None:
             fault_kind = fault_kind or self._rng.choice(list(FaultKind))
-            faulty_sensor_id = faulty_sensor_id or self._sensor_near(location)
+            faulty_sensor_id = faulty_sensor_id or self._sensor_near(location, network)
         return ScenarioPlan(
             event_type=event_type,
             location=location,
@@ -56,11 +55,11 @@ class ScenarioPlanner:
         types = list(self.EVENT_WEIGHTS)
         return self._rng.choices(types, weights=[self.EVENT_WEIGHTS[t] for t in types])[0]
 
-    def _location(self, request: SimulationRequest) -> PipeLocation:
+    def _location(self, request: SimulationRequest, network: PipeNetwork) -> PipeLocation:
         if request.pipe_id is not None:
-            pipe = self._network.pipe(request.pipe_id)
+            pipe = network.pipe(request.pipe_id)
         else:
-            pipes = self._network.pipes
+            pipes = network.pipes
             pipe = self._rng.choices(pipes, weights=[p.length_m for p in pipes])[0]
         fraction = request.position_fraction
         if fraction is None:
@@ -75,9 +74,9 @@ class ScenarioPlanner:
         low, high = self.LEAK_INTENSITY_RANGE if event_type is EventType.LEAK else self.NOISE_INTENSITY_RANGE
         return round(self._rng.uniform(low, high), 2)
 
-    def _sensor_near(self, location: PipeLocation) -> str:
-        run = self._network.run_for(location)
+    def _sensor_near(self, location: PipeLocation, network: PipeNetwork) -> str:
+        run = network.run_for(location)
         if run is None:
-            pipe = self._network.pipe(location.pipe_id)
+            pipe = network.pipe(location.pipe_id)
             return self._rng.choice([pipe.start_sensor_id, pipe.end_sensor_id])
         return self._rng.choice([run.start_sensor_id, run.end_sensor_id])

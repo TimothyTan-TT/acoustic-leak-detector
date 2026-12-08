@@ -21,4 +21,4 @@ def gateway() -> FakeAnalysisGateway:
 
 @pytest.fixture
 def service(network: PipeNetwork, gateway: FakeAnalysisGateway) -> MonitoringService:
-    return MonitoringService(network, ScenarioPlanner(network, random.Random(7)), gateway)
+    return MonitoringService(network, ScenarioPlanner(random.Random(7)), gateway)

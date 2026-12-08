@@ -11,8 +11,8 @@ from leak_detector.simulation.simulation_request import SimulationRequest
 
 
 def test_random_plans_are_valid_and_varied(network: PipeNetwork) -> None:
-    planner = ScenarioPlanner(network, random.Random(1))
-    plans = [planner.plan(SimulationRequest()) for _ in range(300)]
+    planner = ScenarioPlanner(random.Random(1))
+    plans = [planner.plan(SimulationRequest(), network) for _ in range(300)]
     kinds = Counter(plan.event_type for plan in plans)
     assert set(kinds) == set(EventType)
     for plan in plans:
@@ -27,9 +27,9 @@ def test_random_plans_are_valid_and_varied(network: PipeNetwork) -> None:
 
 
 def test_configured_plan_is_respected(network: PipeNetwork) -> None:
-    planner = ScenarioPlanner(network, random.Random(1))
+    planner = ScenarioPlanner(random.Random(1))
     request = SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L3-E2", position_fraction=0.25, intensity=0.8)
-    plan = planner.plan(request)
+    plan = planner.plan(request, network)
     assert plan.event_type is EventType.LEAK
     assert plan.location.pipe_id == "P-L3-E2"
     assert plan.location.offset_m == pytest.approx(5.5)
@@ -38,14 +38,16 @@ def test_configured_plan_is_respected(network: PipeNetwork) -> None:
 
 
 def test_fault_kind_alone_picks_a_pipe_end(network: PipeNetwork) -> None:
-    planner = ScenarioPlanner(network, random.Random(1))
-    plan = planner.plan(SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L1-W", fault_kind=FaultKind.SPIKES))
+    planner = ScenarioPlanner(random.Random(1))
+    plan = planner.plan(
+        SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L1-W", fault_kind=FaultKind.SPIKES), network
+    )
     assert plan.faulty_sensor_id in {"L1-R", "L1-W"}
 
 
 def test_unknown_ids_are_rejected(network: PipeNetwork) -> None:
-    planner = ScenarioPlanner(network)
+    planner = ScenarioPlanner()
     with pytest.raises(KeyError):
-        planner.plan(SimulationRequest(pipe_id="nope"))
+        planner.plan(SimulationRequest(pipe_id="nope"), network)
     with pytest.raises(KeyError):
-        planner.plan(SimulationRequest(faulty_sensor_id="nope"))
+        planner.plan(SimulationRequest(faulty_sensor_id="nope"), network)

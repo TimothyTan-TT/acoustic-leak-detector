@@ -11,6 +11,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   fan/tapping/running-water false alarms, sensor faults) or a configured event
   (type, pipe, position, intensity, optional sensor fault). Click a bulb to take a
   sensor offline; the next event on that pipe is then heard by the next sensor along.
+- **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
+  rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
+  height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
+  `LEAK_DETECTOR_LAYOUT_PATH` (default `~/.config/leak_detector/layout.json`).
 - **AI analysis** (`src/leak_analysis`): waveform synthesis, a sound classifier
   trained on synthetic clips, cross-correlation localisation, intensity and severity,
   and a summary written by Claude when `ANTHROPIC_API_KEY` is set (template otherwise).
@@ -59,10 +63,13 @@ also publish the image to GitHub Container Registry.
 | POST | `/api/events/{id}/summary` | AI summary for an event |
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
+| GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
+| POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
 
 ## Assumptions (guesses to revisit)
 
 - Demo building: 4 floors, riser with 12 m storeys, 15 m west branch, 18 m + 22 m east branch.
+- A new pipe drawn in the editor defaults to 1 m per 20 drawing units; set the real length.
 - Each event is heard by the two online sensors that bracket the pipe it happens on.
 - The classifier is trained on the simulator's own synthetic sounds, so demo accuracy
   is optimistic; it needs real recordings before it means anything in the field.

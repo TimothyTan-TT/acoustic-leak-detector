@@ -4,6 +4,9 @@ from leak_detector.analysis.event_summary import EventSummary
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.api.network_view import NetworkView
 from leak_detector.api.sensor_status_update import SensorStatusUpdate
+from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
+from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
@@ -51,6 +54,20 @@ class ApiRouterFactory:
                 return service.summarise(event_id)
             except UnknownEventError as error:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown event {event_id}") from error
+
+        @router.get("/layout")
+        def get_layout() -> BuildingLayout:
+            return service.layout()
+
+        @router.put("/layout")
+        def put_layout(layout: BuildingLayout) -> BuildingLayout:
+            service.replace_layout(layout)
+            return service.layout()
+
+        @router.post("/layout/generate")
+        def generate_layout(parameters: LayoutParameters) -> BuildingLayout:
+            service.replace_layout(DemoBuildingFactory().create_layout(parameters))
+            return service.layout()
 
         @router.get("/model")
         def get_model() -> ModelDescription:

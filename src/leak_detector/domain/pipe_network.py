@@ -1,10 +1,13 @@
 import heapq
 from collections.abc import Iterable
 
+from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.domain.pipe import Pipe
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_run import PipeRun
+from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor import Sensor
+from leak_detector.domain.sensor_spec import SensorSpec
 from leak_detector.domain.sensor_status import SensorStatus
 
 
@@ -29,6 +32,35 @@ class PipeNetwork:
             self._adjacency[pipe.start_sensor_id].append(pipe)
             self._adjacency[pipe.end_sensor_id].append(pipe)
         self._status: dict[str, SensorStatus] = dict.fromkeys(self._sensors, SensorStatus.OK)
+
+    @classmethod
+    def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
+        return cls(
+            (Sensor(s.sensor_id, s.label, s.x, s.y) for s in layout.sensors),
+            (Pipe(p.pipe_id, p.label, p.start_sensor_id, p.end_sensor_id, p.length_m) for p in layout.pipes),
+        )
+
+    def to_layout(self, name: str) -> BuildingLayout:
+        return BuildingLayout(
+            name=name,
+            sensors=[SensorSpec(sensor_id=s.sensor_id, label=s.label, x=s.x, y=s.y) for s in self.sensors],
+            pipes=[
+                PipeSpec(
+                    pipe_id=p.pipe_id,
+                    label=p.label,
+                    start_sensor_id=p.start_sensor_id,
+                    end_sensor_id=p.end_sensor_id,
+                    length_m=p.length_m,
+                )
+                for p in self.pipes
+            ],
+        )
+
+    def copy_statuses_from(self, other: "PipeNetwork") -> None:
+        """Keep the status of sensors that exist in both networks (used when the layout is edited)."""
+        for sensor_id in self._sensors:
+            if sensor_id in other._status:
+                self._status[sensor_id] = other._status[sensor_id]
 
     @property
     def sensors(self) -> list[Sensor]:
