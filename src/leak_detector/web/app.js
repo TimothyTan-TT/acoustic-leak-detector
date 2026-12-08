@@ -1132,9 +1132,9 @@ const PX_PER_M = 20; // guess for a new pipe's default length from its drawn len
 
 const TOOL_HINTS = {
   move: "Drag sensors and taps to move them. Click a sensor, pipe or tap to rename it or set the pipe's length and material.",
-  sensor: "Click an empty spot to add a sensor there.",
+  sensor: "Click a pipe to put a sensor on it (the pipe is split in two and keeps its taps), or click an empty spot to add one; it is piped to the nearest sensor if that box is ticked.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
-  tap: "Click a pipe to add a tap there. Drag a tap along its pipe to move it.",
+  tap: "Click a pipe to add a tap (named after its unit, e.g. #03-05). Drag a tap along its pipe to move it. Select a pipe to spread taps evenly along it.",
   pump: "Click an empty spot to add a pump, then join it to the header or riser with Add pipe. The first pump runs; more pumps start on standby.",
   delete: "Click a sensor (and its pipes), a pipe (and its taps) or a tap to remove it.",
 };
@@ -1225,9 +1225,9 @@ function svgPoint(event) {
 function onCanvasClick(event) {
   if (!state.editing || event.target !== $("#network")) return;
   if (state.tool === "sensor") {
-    const { x, y } = svgPoint(event);
-    const id = nextId("S", new Set(state.draft.sensors.map((s) => s.sensor_id)));
-    state.draft.sensors.push({ sensor_id: id, label: `Sensor ${id}`, x, y });
+    const point = svgPoint(event);
+    const id = addSensorAt(point);
+    if ($("#auto-join").checked) joinToNearest(id);
     state.selected = { kind: "sensor", id };
   } else if (state.tool === "pump") {
     const { x, y } = svgPoint(event);
@@ -1293,10 +1293,11 @@ function onEditPipeClick(pipe, event) {
     dropOrphanTaps();
     state.selected = null;
   } else if (state.tool === "tap") {
-    const d = state.draft;
-    const id = nextId("TAP-", new Set(d.taps.map((t) => t.tap_id)));
-    d.taps.push({ tap_id: id, label: `Tap ${id.slice(4)}`, pipe_id: pipe.pipe_id, position_fraction: fractionAlong(pipe, svgPoint(event)) });
+    const id = addTap(pipe, fractionAlong(pipe, svgPoint(event)));
     state.selected = { kind: "tap", id };
+  } else if (state.tool === "sensor") {
+    const id = splitPipeWithSensor(pipe, fractionAlong(pipe, svgPoint(event)));
+    state.selected = { kind: "sensor", id };
   } else {
     state.selected = { kind: "pipe", id: pipe.pipe_id };
   }
@@ -1343,6 +1344,139 @@ function onDragMove(event) {
   Object.assign(spec, svgPoint(event));
   state.drag.moved = true;
   showDraft();
+}
+
+// ---- Quick add: sensible names, sensors on pipes, taps spread along pipes ----
+
+// Floor number at a height on the drawing, from the floor rows; null away from any floor.
+function levelAt(y) {
+  return draftRows().find((r) => Math.abs(r.y - y) < 40)?.level ?? null;
+}
+
+function pipeLevel(pipe) {
+  const ends = [pipe.start_sensor_id, pipe.end_sensor_id];
+  const named = ends.map((id) => id.match(/^L(\d+)-/)).find(Boolean);
+  if (named) return Number(named[1]);
+  const [a, b] = ends.map((id) => state.draft.sensors.find((s) => s.sensor_id === id));
+  return a && b ? levelAt((a.y + b.y) / 2) : null;
+}
+
+function addSensorAt({ x, y }) {
+  const d = state.draft;
+  const level = levelAt(y);
+  const id = nextId(level ? `L${level}-S` : "S", new Set(d.sensors.map((s) => s.sensor_id)));
+  d.sensors.push({ sensor_id: id, label: level ? `Level ${level} sensor ${id.split("-S")[1]}` : `Sensor ${id.slice(1)}`, x, y });
+  return id;
+}
+
+function pipeLength(a, b) {
+  return Math.max(1, Math.round((Math.hypot(a.x - b.x, a.y - b.y) / PX_PER_M) * 2) / 2);
+}
+
+// Pipe a new sensor to the nearest other one: uPVC along a floor, copper up and down.
+function joinToNearest(id) {
+  const d = state.draft;
+  const me = d.sensors.find((s) => s.sensor_id === id);
+  const others = d.sensors.filter((s) => s !== me);
+  if (!others.length) return;
+  const near = others.reduce((best, s) => (Math.hypot(s.x - me.x, s.y - me.y) < Math.hypot(best.x - me.x, best.y - me.y) ? s : best));
+  if (Math.hypot(near.x - me.x, near.y - me.y) > 450) return;
+  const flat = Math.abs(near.y - me.y) < 30;
+  d.pipes.push({
+    pipe_id: nextId("PIPE-", new Set(d.pipes.map((p) => p.pipe_id))),
+    label: `Pipe ${near.sensor_id} to ${id}`,
+    start_sensor_id: near.sensor_id,
+    end_sensor_id: id,
+    length_m: pipeLength(near, me),
+    material: flat ? "upvc" : "copper",
+  });
+}
+
+// Put a sensor on a pipe: the pipe becomes two, lengths split where it was clicked, and its taps stay where they were.
+function splitPipeWithSensor(pipe, fraction) {
+  const d = state.draft;
+  const a = d.sensors.find((s) => s.sensor_id === pipe.start_sensor_id);
+  const b = d.sensors.find((s) => s.sensor_id === pipe.end_sensor_id);
+  const f = Math.min(Math.max(fraction, 0.1), 0.9);
+  const id = addSensorAt({ x: Math.round(a.x + (b.x - a.x) * f), y: Math.round(a.y + (b.y - a.y) * f) });
+  const first = Math.max(0.5, Math.round(pipe.length_m * f * 2) / 2);
+  const second = Math.max(0.5, Math.round((pipe.length_m - first) * 2) / 2);
+  const rest = {
+    ...pipe,
+    pipe_id: uniqueId(`${pipe.pipe_id}-2`, new Set(d.pipes.map((p) => p.pipe_id))),
+    label: `${pipe.label} (part 2)`.slice(0, 60),
+    start_sensor_id: id,
+    length_m: second,
+  };
+  const original = d.pipes.find((p) => p.pipe_id === pipe.pipe_id);
+  Object.assign(original, { end_sensor_id: id, length_m: first });
+  d.pipes.push(rest);
+  const clamp = (v) => Math.round(Math.min(Math.max(v, 0.02), 0.98) * 1000) / 1000;
+  for (const tap of d.taps.filter((t) => t.pipe_id === pipe.pipe_id)) {
+    if (tap.position_fraction < f) tap.position_fraction = clamp(tap.position_fraction / f);
+    else Object.assign(tap, { pipe_id: rest.pipe_id, position_fraction: clamp((tap.position_fraction - f) / (1 - f)) });
+  }
+  return id;
+}
+
+// A new tap named after its unit: #03-05 is level 3, the next unit number free on that floor.
+function addTap(pipe, fraction) {
+  const d = state.draft;
+  const level = pipeLevel(pipe);
+  const taken = new Set(d.taps.map((t) => t.tap_id));
+  if (!level) {
+    const id = nextId("TAP-", taken);
+    d.taps.push({ tap_id: id, label: `Tap ${id.slice(4)}`, pipe_id: pipe.pipe_id, position_fraction: fraction });
+    return id;
+  }
+  const prefix = `#${String(level).padStart(2, "0")}-`;
+  const used = new Set(d.taps.map((t) => Number(t.label.split(prefix)[1]?.slice(0, 2)) || 0));
+  let unit = 1;
+  while (used.has(unit)) unit++; // the lowest free unit number, so removed units are reused
+  const id = nextId(`T-L${level}-U`, taken);
+  d.taps.push({ tap_id: id, label: `Unit ${prefix}${String(unit).padStart(2, "0")}`, pipe_id: pipe.pipe_id, position_fraction: fraction });
+  return id;
+}
+
+// Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first.
+function spreadTaps(pipe, count) {
+  if (!(count >= 0 && count <= 12)) throw new Error("Use between 0 and 12 taps on one pipe.");
+  const d = state.draft;
+  const old = d.taps.filter((t) => t.pipe_id === pipe.pipe_id).sort((x, y) => x.position_fraction - y.position_fraction);
+  d.taps = d.taps.filter((t) => t.pipe_id !== pipe.pipe_id);
+  for (let i = 0; i < count; i++) {
+    const fraction = Math.round(((i + 1) / (count + 1)) * 1000) / 1000;
+    if (old[i]) d.taps.push({ ...old[i], position_fraction: fraction });
+    else addTap(pipe, fraction);
+  }
+}
+
+// Branch pipes: both ends on the same floor and neither a pump.
+function isBranch(pipe) {
+  const [a, b] = [pipe.start_sensor_id, pipe.end_sensor_id].map((id) => state.draft.sensors.find((s) => s.sensor_id === id));
+  return a && b && a.kind !== "pump" && b.kind !== "pump" && Math.abs(a.y - b.y) < 30 && levelAt(a.y) !== null;
+}
+
+function fillEmptyBranches(count) {
+  const d = state.draft;
+  const empty = d.pipes.filter((p) => isBranch(p) && !d.taps.some((t) => t.pipe_id === p.pipe_id));
+  if (!empty.length) throw new Error("Every branch pipe already has taps.");
+  for (const pipe of [...empty].sort((x, y) => Math.min(...ends(x)) - Math.min(...ends(y)))) spreadTaps(pipe, count);
+  return empty.length;
+}
+
+function ends(pipe) {
+  return [pipe.start_sensor_id, pipe.end_sensor_id].map((id) => state.draft.sensors.find((s) => s.sensor_id === id)?.x ?? 0);
+}
+
+function removeTopFloor() {
+  const d = state.draft;
+  const rows = draftRows();
+  if (rows.length < 2) throw new Error("Keep at least one floor.");
+  const top = new Set(rows[rows.length - 1].sensors.map((s) => s.sensor_id));
+  d.sensors = d.sensors.filter((s) => !top.has(s.sensor_id));
+  d.pipes = d.pipes.filter((p) => !top.has(p.start_sensor_id) && !top.has(p.end_sensor_id));
+  dropOrphanTaps();
 }
 
 // ---- Floor tools: copy a floor several times, add a riser through every floor ----
@@ -1518,6 +1652,8 @@ function renderSelection() {
        <label>Material<select id="sel-material">${Object.entries(MATERIAL_NAMES)
          .map(([v, n]) => `<option value="${v}"${(item.material ?? "copper") === v ? " selected" : ""}>${n === "uPVC" ? "uPVC plastic" : "Copper"}</option>`)
          .join("")}</select></label>
+       <div class="grid2"><label>Taps on this pipe<input type="number" id="sel-tap-count" min="0" max="12" value="${state.draft.taps.filter((t) => t.pipe_id === item.pipe_id).length}"></label>
+       <button type="button" id="sel-spread" class="small">Spread evenly</button></div>
        <p class="muted">Joins ${esc(item.start_sensor_id)} and ${esc(item.end_sensor_id)}. Length drives the acoustics; the drawing is only a schematic.</p>`
     : sel.kind === "tap"
     ? `<label>Position along the pipe (%)<input type="number" id="sel-position" min="2" max="98" step="1" value="${Math.round(item.position_fraction * 100)}"></label>
@@ -1547,6 +1683,11 @@ function renderSelection() {
   });
   $("#sel-standby")?.addEventListener("change", (e) => {
     item.standby = e.target.checked;
+    showDraft();
+  });
+  $("#sel-spread")?.addEventListener("click", () => {
+    runFloorTool(() => spreadTaps(item, Number($("#sel-tap-count").value)));
+    state.selected = { kind: "pipe", id: item.pipe_id };
     showDraft();
   });
   $("#sel-material")?.addEventListener("change", (e) => {
@@ -1628,6 +1769,9 @@ function setupEditor() {
   $("#btn-save-layout").addEventListener("click", saveDraft);
   $("#generate-form").addEventListener("submit", generateLayout);
   $("#btn-copy-floor").addEventListener("click", () => runFloorTool(() => copyFloor(Number($("#copy-floor").value), Number($("#copy-count").value))));
+  $("#btn-add-floor").addEventListener("click", () => runFloorTool(() => copyFloor(draftRows().length - 1, 1)));
+  $("#btn-remove-floor").addEventListener("click", () => runFloorTool(removeTopFloor));
+  $("#btn-fill-taps").addEventListener("click", () => runFloorTool(() => fillEmptyBranches(Number($("#fill-tap-count").value))));
   $("#btn-add-riser").addEventListener("click", () => runFloorTool(() => addRiser(Number($("#riser-x").value), $("#riser-branches").checked)));
   $("#btn-copy-layout").addEventListener("click", copyLayout);
   $("#btn-import-layout").addEventListener("click", importLayout);
