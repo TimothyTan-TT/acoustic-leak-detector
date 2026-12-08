@@ -26,6 +26,11 @@ jobs:
       - run: pip install ruff
       - run: ruff check --output-format=github src tests
       - run: ruff format --check src tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: JavaScript syntax check
+        run: for f in src/leak_detector/web/*.js; do node --check "$f"; done
 
   typecheck:
     name: Type check (mypy --strict)

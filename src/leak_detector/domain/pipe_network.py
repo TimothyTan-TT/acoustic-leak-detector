@@ -64,16 +64,21 @@ class PipeNetwork:
         return network
 
     def _one_duty_pump_per_set(self) -> None:
-        """Each pump set runs one pump: the first listed if none is set to run, the first running if several are."""
+        """Each pump set runs one working pump: the first running one, else its first working pump.
+
+        A failed pump never runs, so a set whose pumps have all failed runs none.
+        """
         done: set[str] = set()
         for pump in self.pumps:
             if pump.sensor_id in done:
                 continue
             members = [p.sensor_id for p in self.pumps if p.sensor_id in self.pump_set(pump.sensor_id)]
             done.update(members)
-            running = [m for m in members if m not in self._standby]
+            working = [m for m in members if m not in self._failed]
+            running = [m for m in working if m not in self._standby]
             self._standby.update(members)
-            self._standby.discard(running[0] if running else members[0])
+            if running or working:
+                self._standby.discard(running[0] if running else working[0])
 
     @property
     def pumps(self) -> list[Sensor]:
@@ -133,9 +138,12 @@ class PipeNetwork:
         if not self.pumps:
             return set()
         reached = set(self.running_pump_ids)
+        idle = {p.sensor_id for p in self.pumps} - reached
         todo = list(reached)
         while todo:
             node = todo.pop()
+            if node in idle:
+                continue  # water doesn't flow on through a pump that is stopped
             for pipe in self._pipes.values():
                 if node in (pipe.start_sensor_id, pipe.end_sensor_id):
                     other = pipe.end_sensor_id if pipe.start_sensor_id == node else pipe.start_sensor_id
@@ -212,6 +220,7 @@ class PipeNetwork:
             if sensor_id in other._status:
                 self._status[sensor_id] = other._status[sensor_id]
         self._failed = {p.sensor_id for p in self.pumps if p.sensor_id in other._failed}
+        self._one_duty_pump_per_set()  # a pump that is still broken can't be the one running
         for tap_id, state in other._tap_state.items():
             if tap_id in self._tap_state:
                 self._tap_state[tap_id] = state
