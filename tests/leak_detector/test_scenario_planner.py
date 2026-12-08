@@ -3,6 +3,7 @@ from collections import Counter
 
 import pytest
 
+from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.fault_kind import FaultKind
@@ -51,3 +52,15 @@ def test_unknown_ids_are_rejected(network: PipeNetwork) -> None:
         planner.plan(SimulationRequest(pipe_id="nope"), network)
     with pytest.raises(KeyError):
         planner.plan(SimulationRequest(faulty_sensor_id="nope"), network)
+
+
+def test_material_comes_from_the_pipe_unless_overridden(network: PipeNetwork) -> None:
+    planner = ScenarioPlanner(random.Random(1))
+    riser = planner.plan(SimulationRequest(event_type=EventType.LEAK, pipe_id="P-RISER-1"), network)
+    branch = planner.plan(SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L1-W"), network)
+    forced = planner.plan(
+        SimulationRequest(event_type=EventType.LEAK, pipe_id="P-L1-W", material=PipeMaterial.COPPER), network
+    )
+    assert riser.material is PipeMaterial.COPPER
+    assert branch.material is PipeMaterial.UPVC
+    assert forced.material is PipeMaterial.COPPER

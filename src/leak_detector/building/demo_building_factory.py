@@ -31,14 +31,18 @@ class DemoBuildingFactory:
                 SensorSpec(sensor_id=east_2, label=f"Level {floor} east 2", x=self._RISER_X + 470.0, y=y),
             ]
             pipes += [
-                self._pipe(f"P-RISER-{floor}", f"Riser, below level {floor}", below, riser, p.storey_m),
-                self._pipe(f"P-L{floor}-W", f"Level {floor} west branch", riser, west, p.west_branch_m),
-                self._pipe(f"P-L{floor}-E1", f"Level {floor} east branch (inner)", riser, east_1, p.east_inner_m),
-                self._pipe(f"P-L{floor}-E2", f"Level {floor} east branch (outer)", east_1, east_2, p.east_outer_m),
+                self._pipe(f"P-RISER-{floor}", f"Riser, below level {floor}", (below, riser), p.storey_m),
+                self._pipe(f"P-L{floor}-W", f"Level {floor} west branch", (riser, west), p.west_branch_m),
+                self._pipe(f"P-L{floor}-E1", f"Level {floor} east branch (inner)", (riser, east_1), p.east_inner_m),
+                self._pipe(f"P-L{floor}-E2", f"Level {floor} east branch (outer)", (east_1, east_2), p.east_outer_m),
             ]
             below = riser
+        pipes = [
+            pipe.model_copy(update={"material": p.riser_material if "RISER" in pipe.pipe_id else p.branch_material})
+            for pipe in pipes
+        ]
         return BuildingLayout(name=f"{p.floors}-storey block", sensors=sensors, pipes=pipes)
 
     @staticmethod
-    def _pipe(pipe_id: str, label: str, start: str, end: str, length_m: float) -> PipeSpec:
-        return PipeSpec(pipe_id=pipe_id, label=label, start_sensor_id=start, end_sensor_id=end, length_m=length_m)
+    def _pipe(pipe_id: str, label: str, ends: tuple[str, str], length_m: float) -> PipeSpec:
+        return PipeSpec(pipe_id=pipe_id, label=label, start_sensor_id=ends[0], end_sensor_id=ends[1], length_m=length_m)

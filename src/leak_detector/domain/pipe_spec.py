@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+from leak_detector.domain.pipe_material import PipeMaterial
+
 
 class PipeSpec(BaseModel):
     """A pipe segment as stored in an editable building layout."""
@@ -11,3 +13,4 @@ class PipeSpec(BaseModel):
     start_sensor_id: str
     end_sensor_id: str
     length_m: float = Field(ge=0.5, le=500)
+    material: PipeMaterial = PipeMaterial.COPPER

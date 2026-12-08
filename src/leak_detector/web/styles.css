@@ -199,6 +199,21 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } .bar > span { transition: none; } }
 .health .bar { display: inline-block; width: 40px; min-width: 0; vertical-align: middle; margin-right: 6px; }
 .feed td { white-space: nowrap; }
+.pipe.mat-copper { stroke: #a0643a; }
+.pipe.mat-upvc { stroke: #6c7886; }
+.pipe.active { stroke: var(--pipe-active); }
+.pipe.selected { stroke: var(--accent); }
+.mat-swatch { width: 18px; height: 6px; border-radius: 3px; display: inline-block; }
+.mat-swatch.copper { background: #a0643a; }
+.mat-swatch.upvc { background: #6c7886; }
+.clock { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 6px; }
+.chart-night { fill: rgba(76, 141, 255, 0.08); }
+.night-label { fill: #7fa7e8; }
+.night-flow { margin-top: 8px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 0.85rem; }
+.night-flow.leak_suspected { border-color: var(--red); background: rgba(248, 81, 73, 0.12); }
+.night-flow.leak_suspected strong { color: var(--red); }
+.night-flow.clear strong { color: var(--ok); }
+.night-flow.in_progress strong { color: #7fa7e8; }
 
 /* Recordings panel */
 #rec-result:empty { display: none; }

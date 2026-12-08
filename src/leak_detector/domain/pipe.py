@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from leak_detector.domain.pipe_material import PipeMaterial
+
 
 @dataclass(frozen=True, slots=True)
 class Pipe:
@@ -13,6 +15,7 @@ class Pipe:
     start_sensor_id: str
     end_sensor_id: str
     length_m: float
+    material: PipeMaterial = PipeMaterial.COPPER
 
     def __post_init__(self) -> None:
         if self.length_m <= 0:

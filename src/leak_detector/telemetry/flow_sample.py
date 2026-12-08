@@ -7,5 +7,7 @@ class FlowSample(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     minute: int
+    minute_of_day: int
+    """Building clock, 0 to 1439 (00:00 to 23:59)."""
     supply_lpm: float
     metered_lpm: float

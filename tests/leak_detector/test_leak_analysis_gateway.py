@@ -7,11 +7,11 @@ from leak_analysis.model.model_trainer import ModelTrainer
 from leak_analysis.summary.template_summary_generator import TemplateSummaryGenerator
 from leak_detector.analysis.leak_analysis_gateway import LeakAnalysisGateway
 from leak_detector.domain.pipe_location import PipeLocation
+from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.simulation.background_noise import BackgroundNoise
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.fault_kind import FaultKind
-from leak_detector.simulation.pipe_material import PipeMaterial
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 
 

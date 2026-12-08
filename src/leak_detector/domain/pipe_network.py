@@ -37,7 +37,10 @@ class PipeNetwork:
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
         return cls(
             (Sensor(s.sensor_id, s.label, s.x, s.y) for s in layout.sensors),
-            (Pipe(p.pipe_id, p.label, p.start_sensor_id, p.end_sensor_id, p.length_m) for p in layout.pipes),
+            (
+                Pipe(p.pipe_id, p.label, p.start_sensor_id, p.end_sensor_id, p.length_m, p.material)
+                for p in layout.pipes
+            ),
         )
 
     def to_layout(self, name: str) -> BuildingLayout:
@@ -51,6 +54,7 @@ class PipeNetwork:
                     start_sensor_id=p.start_sensor_id,
                     end_sensor_id=p.end_sensor_id,
                     length_m=p.length_m,
+                    material=p.material,
                 )
                 for p in self.pipes
             ],

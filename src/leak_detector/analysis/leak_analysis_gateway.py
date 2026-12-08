@@ -19,10 +19,10 @@ from leak_detector.analysis.loudness_alarm import LoudnessAlarm
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.analysis.octave_spectrum import OctaveSpectrum
 from leak_detector.analysis.sensor_fault_report import SensorFaultReport
+from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.fault_kind import FaultKind as DetectorFaultKind
-from leak_detector.simulation.pipe_material import PipeMaterial
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 
 

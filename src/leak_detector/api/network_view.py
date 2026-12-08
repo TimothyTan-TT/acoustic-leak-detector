@@ -26,6 +26,7 @@ class NetworkView(BaseModel):
                     start_sensor_id=p.start_sensor_id,
                     end_sensor_id=p.end_sensor_id,
                     length_m=p.length_m,
+                    material=p.material,
                     covered=network.run_for(PipeLocation(pipe_id=p.pipe_id, offset_m=p.length_m / 2)) is not None,
                 )
                 for p in network.pipes
