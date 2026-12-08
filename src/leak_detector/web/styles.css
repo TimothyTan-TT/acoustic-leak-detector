@@ -317,3 +317,4 @@ body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1.4fr) m
   .leak-strip { flex: 1; min-width: 0; }
   .model-info { flex: 1 1 100%; text-align: left; }
 }
+.quick-add { gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
