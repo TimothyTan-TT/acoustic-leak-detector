@@ -1257,6 +1257,7 @@ function editBulbClass(sensor) {
 
 function showDraft() {
   const d = state.draft;
+  renumberUnits();
   state.network = { sensors: d.sensors.map((s) => ({ ...s, status: "edit" })), pipes: d.pipes };
   state.sensors = new Map(state.network.sensors.map((s) => [s.sensor_id, s]));
   state.pipes = new Map(d.pipes.map((p) => [p.pipe_id, p]));
@@ -1558,12 +1559,39 @@ function addTapInGap(pipe) {
   addTap(pipe, Math.round(((spots[best] + spots[best + 1]) / 2) * 1000) / 1000);
 }
 
+// − 1 takes off the tap added most recently to this pipe (new taps go to the end of the list).
 function removeLastTap(pipe) {
   const d = state.draft;
   const mine = d.taps.filter((t) => t.pipe_id === pipe.pipe_id);
   if (!mine.length) throw new Error("This pipe has no taps.");
-  const last = mine.reduce((a, b) => (b.position_fraction > a.position_fraction ? b : a));
+  const last = mine[mine.length - 1];
   d.taps = d.taps.filter((t) => t !== last);
+}
+
+// Keep unit numbers in order: on each floor, taps named "Unit #FF-NN" are numbered 01, 02, …
+// from left to right (then top to bottom), so adding or deleting a tap renumbers the rest.
+const UNIT_LABEL = /^Unit #\d+-\d+$/;
+function renumberUnits() {
+  const d = state.draft;
+  if (!d) return;
+  const byId = new Map(d.sensors.map((s) => [s.sensor_id, s]));
+  const pipes = new Map(d.pipes.map((p) => [p.pipe_id, p]));
+  const floors = new Map();
+  for (const tap of d.taps) {
+    if (!UNIT_LABEL.test(tap.label)) continue; // a name typed by hand stays as it is
+    const pipe = pipes.get(tap.pipe_id);
+    const a = pipe && byId.get(pipe.start_sensor_id), b = pipe && byId.get(pipe.end_sensor_id);
+    if (!a || !b) continue;
+    const level = pipeLevel(pipe) ?? Number(tap.label.match(/#(\d+)-/)[1]);
+    const at = { x: a.x + (b.x - a.x) * tap.position_fraction, y: a.y + (b.y - a.y) * tap.position_fraction };
+    if (!floors.has(level)) floors.set(level, []);
+    floors.get(level).push({ tap, at });
+  }
+  for (const [level, list] of floors) {
+    list.sort((p, q) => p.at.x - q.at.x || p.at.y - q.at.y);
+    const prefix = `#${String(level).padStart(2, "0")}-`;
+    list.forEach(({ tap }, i) => (tap.label = `Unit ${prefix}${String(i + 1).padStart(2, "0")}`));
+  }
 }
 
 // Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first.
