@@ -199,3 +199,10 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } .bar > span { transition: none; } }
 .health .bar { display: inline-block; width: 40px; min-width: 0; vertical-align: middle; margin-right: 6px; }
 .feed td { white-space: nowrap; }
+
+/* Recordings panel */
+#rec-result:empty { display: none; }
+#rec-result { margin-top: 12px; }
+#rec-library td { padding: 4px 6px; }
+#rec-library button.small { margin-left: 0; }
+input[type="file"] { font: inherit; color: var(--muted); }

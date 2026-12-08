@@ -21,7 +21,14 @@ class TrainingReport(BaseModel):
         lines = [
             f"Model: {self.info.model_type}",
             f"Training samples: {self.info.n_training_samples}",
-            f"Validation accuracy: {self.info.validation_accuracy:.3f}",
+            f"Validation accuracy (simulated events): {self.info.validation_accuracy:.3f}",
+            f"Real recordings used: {self.info.n_real_recordings}",
+            "Validation accuracy (real recordings): "
+            + (
+                "not measured (too few recordings)"
+                if self.info.real_validation_accuracy is None
+                else f"{self.info.real_validation_accuracy:.3f}"
+            ),
             f"Intensity mean absolute error (leaks): {self.info.intensity_mae:.3f}",
             "",
             "Confusion matrix (rows: true, columns: predicted)",
