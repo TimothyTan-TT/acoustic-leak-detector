@@ -326,3 +326,7 @@ body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1.4fr) m
 .bulb.pump.failed { fill: var(--red); stroke: var(--red); opacity: 1; stroke-dasharray: none; animation: blink-red 1.4s ease-in-out infinite; }
 .banner.pump-failed { background: rgba(248, 81, 73, 0.14); border-left: 4px solid var(--red); }
 .tag.pump { background: rgba(248, 81, 73, 0.18); color: #ff9b95; }
+.tap-tools { border: 1px solid var(--accent); border-radius: 8px; padding: 10px; margin: 8px 0; background: rgba(88, 166, 255, 0.06); }
+.tap-tools .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.tap-tools input { width: 64px; text-align: center; }
+.tap-tools .hint { margin: 6px 0 0; }
