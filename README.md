@@ -22,7 +22,7 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   supply vs metered flow over the last three building hours (the gap is water lost),
   per-sensor leak-band level and leak probability, and sensor health (battery, signal,
   last heard, faults). The feed is made up by `TelemetrySimulator`; there is no hardware.
-- **Night-flow check**: the feed runs a building clock (opens at 01:00; 1 s = 1 building
+- **Night-flow check**: the feed runs a building clock (opens at 21:00; 1 s = 1 building
   minute) with near-zero demand overnight. Between 2 and 4 AM, if supply flow never drops
   below 0.4 L/min, the check reports a probable leak, the same minimum-night-flow idea
   utilities use on district meters.

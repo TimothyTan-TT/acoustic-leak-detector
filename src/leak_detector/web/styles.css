@@ -221,3 +221,18 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 #rec-library td { padding: 4px 6px; }
 #rec-library button.small { margin-left: 0; }
 input[type="file"] { font: inherit; color: var(--muted); }
+/* Building view: floor bands, pump room, PUB supply, taps */
+.floor-band { fill: rgba(255, 255, 255, 0.015); stroke: #2c3846; stroke-width: 1.5; }
+.floor-name { fill: var(--text); font-size: 14px; font-weight: 700; }
+.floor-pressure { fill: var(--muted); font-size: 12px; }
+.pump-room { fill: #1b232c; stroke: #6e7d8c; stroke-width: 1.5; }
+.pump-label, .supply-name { fill: var(--muted); font-size: 12px; }
+.supply-pipe { stroke: var(--pipe); }
+.tap-stub { stroke: #56616d; stroke-width: 2.5; }
+.tap { fill: var(--card); stroke: #6c7886; stroke-width: 2; }
+.tap.open { fill: var(--water); stroke: var(--water); }
+.wat.flowing { opacity: 0.95; stroke-width: 3; }
+.wat.leak-path { stroke-width: 3.5; }
+.flow-label { fill: var(--water); font-size: 12px; font-weight: 700; }
+.tap-swatch { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #6c7886; display: inline-block; }
+.tap-swatch.open { background: var(--water); border-color: var(--water); }

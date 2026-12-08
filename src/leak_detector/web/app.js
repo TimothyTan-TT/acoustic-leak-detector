@@ -21,7 +21,10 @@ const state = {
   selected: null, // { kind: "sensor" | "pipe", id }
   pipeStart: null,
   drag: null,
-  water: [], // animated water lines: { el, flow, offset }
+  water: [], // animated water lines: { pipe_id, el, label, flow, offset }
+  taps: [], // tap outlets on branch pipes: { key, pipe_id, x, y, open, lpm, el }
+  supplyLine: null,
+  flowLabels: [],
   heatmap: false,
   telemetry: null,
 };
@@ -67,19 +70,25 @@ function setNetwork(network) {
   draw();
 }
 
-// Water flows from the supply (the PUMP sensor, else the lowest sensor) through a spanning tree
-// of the pipes. Each active leak draws its flow along every pipe from the supply to the leak.
+// Water enters from the external (PUB) supply at the pump room (the PUMP sensor, else the lowest
+// sensor) and spreads through a spanning tree of the pipes. Open taps and active leaks each draw
+// their flow along every pipe between the supply and themselves.
+const TAP_FRACTIONS = [1 / 3, 2 / 3];
+const TAP_STUB = 16;
+const TAP_LPM = 6; // one open tap, a demo guess
+
 function supplySensorId() {
   const sensors = state.network.sensors;
   if (sensors.some((s) => s.sensor_id === "PUMP")) return "PUMP";
   return sensors.reduce((low, s) => (s.y > low.y ? s : low), sensors[0])?.sensor_id;
 }
 
-function computeFlows() {
-  const flows = new Map(); // pipe_id -> { from, to, flow }
+function flowTree() {
+  const tree = new Map(); // pipe_id -> { from, to }
+  const parentPipe = new Map();
   const source = supplySensorId();
-  if (!source) return flows;
-  const parentPipe = new Map([[source, null]]);
+  if (!source) return { tree, parentPipe };
+  parentPipe.set(source, null);
   const queue = [source];
   while (queue.length) {
     const here = queue.shift();
@@ -88,39 +97,188 @@ function computeFlows() {
         pipe.start_sensor_id === here ? pipe.end_sensor_id : pipe.end_sensor_id === here ? pipe.start_sensor_id : null;
       if (there === null || parentPipe.has(there)) continue;
       parentPipe.set(there, pipe.pipe_id);
-      flows.set(pipe.pipe_id, { from: here, to: there, flow: 0 });
+      tree.set(pipe.pipe_id, { from: here, to: there });
       queue.push(there);
     }
   }
   for (const pipe of state.network.pipes) {
-    if (!flows.has(pipe.pipe_id)) {
-      flows.set(pipe.pipe_id, { from: pipe.start_sensor_id, to: pipe.end_sensor_id, flow: 0 }); // loop-closing pipe
-    }
+    if (!tree.has(pipe.pipe_id)) tree.set(pipe.pipe_id, { from: pipe.start_sensor_id, to: pipe.end_sensor_id }); // loop-closing pipe
   }
-  for (const leak of state.leaks?.active ?? []) {
-    const pipeFlow = flows.get(leak.location.pipe_id);
-    if (!pipeFlow) continue;
-    pipeFlow.flow += leak.flow_lpm;
+  return { tree, parentPipe };
+}
+
+function computeFlows() {
+  const { tree, parentPipe } = flowTree();
+  const flows = new Map([...tree].map(([id, t]) => [id, { ...t, flow: 0, leakFlow: 0 }]));
+  const draw = (pipeId, lpm, isLeak) => {
+    const pipeFlow = flows.get(pipeId);
+    if (!pipeFlow) return;
+    pipeFlow.flow += lpm;
+    if (isLeak) pipeFlow.leakFlow += lpm;
     let sensor = pipeFlow.from;
     while (parentPipe.get(sensor)) {
       const upstream = flows.get(parentPipe.get(sensor));
-      upstream.flow += leak.flow_lpm;
+      upstream.flow += lpm;
+      if (isLeak) upstream.leakFlow += lpm;
       sensor = upstream.from;
     }
-  }
+  };
+  for (const leak of state.leaks?.active ?? []) draw(leak.location.pipe_id, leak.flow_lpm, true);
+  const open = state.taps.filter((t) => t.open);
+  for (const tap of open) draw(tap.pipe_id, tap.lpm, false);
   return flows;
+}
+
+const isVertical = (a, b) => Math.abs(a.x - b.x) < Math.abs(a.y - b.y);
+
+// Floors are rows of sensors at the same height (the pump room's row excluded).
+function floorRows() {
+  const source = supplySensorId();
+  const rows = [];
+  for (const s of [...state.network.sensors].sort((p, q) => q.y - p.y)) {
+    if (s.sensor_id === source) continue;
+    const row = rows.find((r) => Math.abs(r.y - s.y) < 30);
+    if (row) row.sensors.push(s);
+    else rows.push({ y: s.y, sensors: [s] });
+  }
+  return rows.length <= 12 ? rows : [];
+}
+
+// Static pressure: 0.7 bar at the top floor plus 0.098 bar per metre below it (pipe metres up the riser).
+function floorPressures(rows) {
+  const { tree, parentPipe } = flowTree();
+  const height = new Map([[supplySensorId(), 0]]);
+  const heightOf = (id) => {
+    if (height.has(id)) return height.get(id);
+    const pipeId = parentPipe.get(id);
+    if (!pipeId) return 0;
+    const pipe = state.pipes.get(pipeId);
+    const t = tree.get(pipeId);
+    const a = state.sensors.get(t.from), b = state.sensors.get(t.to);
+    const h = heightOf(t.from) + (isVertical(a, b) ? pipe.length_m * Math.sign(a.y - b.y) : 0);
+    height.set(id, h);
+    return h;
+  };
+  const heights = rows.map((r) => Math.min(...r.sensors.map((s) => heightOf(s.sensor_id))));
+  const top = Math.max(...heights);
+  return heights.map((h) => 0.7 + 0.0981 * (top - h));
+}
+
+function drawBuilding(bandLayer, labelLayer) {
+  if (state.editing) {
+    // Plain floor labels while editing; the bands follow the saved layout.
+    return;
+  }
+  const rows = floorRows();
+  const source = state.sensors.get(supplySensorId());
+  const xs = state.network.sensors.map((s) => s.x);
+  const left = Math.min(...xs) - 40, right = Math.max(...xs) + 50;
+  const gap = rows.length > 1 ? Math.min(...rows.slice(1).map((r, i) => Math.abs(rows[i].y - r.y))) : 120;
+  const pressures = floorPressures(rows);
+  rows.forEach((row, i) => {
+    const top = row.y - gap * 0.62, height = gap;
+    svg("rect", { x: left, y: top, width: right - left, height, class: "floor-band" }, bandLayer);
+    const match = row.sensors.map((s) => s.sensor_id.match(/^L(\d+)-/)).find(Boolean);
+    const name = match ? `L${match[1]}` : `Floor ${i + 1}`;
+    svg("text", { x: left - 12, y: row.y - 2, "text-anchor": "end", class: "floor-name" }, labelLayer).textContent = name;
+    svg("text", { x: left - 12, y: row.y + 14, "text-anchor": "end", class: "floor-pressure" }, labelLayer).textContent =
+      `${pressures[i].toFixed(1)} bar`;
+  });
+  if (!source) return;
+  // Pump room and the external mains supply entering it.
+  svg("rect", { x: source.x - 16, y: source.y - 16, width: 32, height: 32, rx: 6, class: "pump-room" }, bandLayer);
+  svg("text", { x: source.x + 24, y: source.y + 22, class: "pump-label" }, labelLayer).textContent = "Pump room";
+  const supplyX = Math.max(left - 110, 6);
+  svg("line", { x1: supplyX, y1: source.y, x2: source.x - 16, y2: source.y, class: "pipe supply-pipe" }, bandLayer);
+  svg("text", { x: supplyX, y: source.y - 10, class: "supply-name" }, labelLayer).textContent = "PUB supply";
+  state.supplyLine = { a: { x: supplyX, y: source.y }, b: { x: source.x - 16, y: source.y } };
+}
+
+function buildTaps() {
+  const previous = new Map(state.taps.map((t) => [t.key, t]));
+  state.taps = [];
+  if (state.editing) return;
+  const { tree } = flowTree();
+  for (const pipe of state.network.pipes) {
+    const t = tree.get(pipe.pipe_id);
+    const a = state.sensors.get(t.from), b = state.sensors.get(t.to);
+    if (isVertical(a, b)) continue;
+    for (const f of TAP_FRACTIONS) {
+      const key = `${pipe.pipe_id}@${f.toFixed(2)}`;
+      const from = pipe.start_sensor_id === t.from;
+      state.taps.push({
+        key,
+        pipe_id: pipe.pipe_id,
+        offset_m: (from ? f : 1 - f) * pipe.length_m,
+        x: a.x + (b.x - a.x) * f,
+        y: a.y + (b.y - a.y) * f,
+        open: previous.get(key)?.open ?? false,
+        lpm: TAP_LPM,
+        el: null,
+      });
+    }
+  }
+}
+
+// Open or close taps so their total roughly matches the metered use the live feed reports.
+function updateTaps(meteredLpm) {
+  if (!state.taps.length) return;
+  const want = Math.min(Math.round(meteredLpm / TAP_LPM + 0.3), state.taps.length);
+  const open = state.taps.filter((t) => t.open), shut = state.taps.filter((t) => !t.open);
+  while (open.length > want) open.splice(Math.floor(Math.random() * open.length), 1)[0].open = false;
+  while (open.length < want && shut.length) {
+    const tap = shut.splice(Math.floor(Math.random() * shut.length), 1)[0];
+    tap.open = true;
+    open.push(tap);
+  }
+  if (Math.random() < 0.15 && open.length && shut.length) {
+    // someone turns one tap off and another on
+    open[Math.floor(Math.random() * open.length)].open = false;
+    shut[Math.floor(Math.random() * shut.length)].open = true;
+  }
+  const share = open.length ? meteredLpm / Math.max(state.taps.filter((t) => t.open).length, 1) : 0;
+  for (const tap of state.taps) tap.lpm = tap.open ? share : 0;
+}
+
+function drawTaps(layer) {
+  for (const tap of state.taps) {
+    svg("line", { x1: tap.x, y1: tap.y, x2: tap.x, y2: tap.y + TAP_STUB, class: "tap-stub" }, layer);
+    tap.el = svg("circle", { cx: tap.x, cy: tap.y + TAP_STUB + 4, r: 5, class: `tap${tap.open ? " open" : ""}` }, layer);
+    tap.title = svg("title", {}, tap.el);
+  }
 }
 
 function drawWater(layer, labelLayer) {
   state.water = [];
+  state.flowLabels = [];
   if (state.editing) return;
-  const flows = computeFlows();
-  const source = supplySensorId();
   for (const pipe of state.network.pipes) {
-    const f = flows.get(pipe.pipe_id);
+    const el = svg("line", { class: "wat idle" }, layer);
+    const label = svg("text", { class: "flow-label" }, labelLayer);
+    state.water.push({ pipe_id: pipe.pipe_id, el, label, flow: 0, offset: 0 });
+  }
+  if (state.supplyLine) {
+    const { a, b } = state.supplyLine;
+    const el = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "wat idle" }, layer);
+    const label = svg("text", { x: a.x, y: a.y + 18, class: "flow-label" }, labelLayer);
+    state.water.push({ pipe_id: null, el, label, flow: 0, offset: 0 });
+  }
+  refreshFlows();
+}
+
+// Updates the flow lines, riser numbers and taps in place (called every second by the live feed).
+function refreshFlows() {
+  if (state.editing || !state.water.length) return;
+  const flows = computeFlows();
+  let total = 0;
+  for (const w of state.water) {
+    if (w.pipe_id === null) continue;
+    const pipe = state.pipes.get(w.pipe_id);
+    const f = flows.get(w.pipe_id);
+    if (!pipe || !f) continue;
     const a = state.sensors.get(f.from);
-    // When the only water through a pipe feeds leaks on that pipe, it stops at the farthest leak.
     let b = state.sensors.get(f.to);
+    // Water that only feeds leaks on this pipe stops at the farthest of them.
     const leaksHere = (state.leaks?.active ?? []).filter((l) => l.location.pipe_id === pipe.pipe_id);
     const ownFlow = leaksHere.reduce((sum, l) => sum + l.flow_lpm, 0);
     if (leaksHere.length && Math.abs(f.flow - ownFlow) < 1e-6) {
@@ -130,14 +288,29 @@ function drawWater(layer, labelLayer) {
       );
       b = pointOn(far.location) ?? b;
     }
-    const flow = f.flow + IDLE_FLOW_LPM;
-    const el = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `wat${f.flow > 0 ? " leaking" : " idle"}` }, layer);
-    state.water.push({ el, flow, offset: 0 });
-    if (f.flow > 0 && f.from === source) {
-      const mx = (a.x + state.sensors.get(f.to).x) / 2;
-      const my = (a.y + state.sensors.get(f.to).y) / 2;
-      svg("text", { x: mx + 10, y: my, class: "flow-label" }, labelLayer).textContent = `${f.flow.toFixed(1)} L/min`;
+    if (f.from === supplySensorId()) total += f.flow;
+    w.flow = f.flow + IDLE_FLOW_LPM;
+    for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) w.el.setAttribute(k, v);
+    w.el.setAttribute("class", `wat ${f.flow > 0.05 ? "flowing" : "idle"}${f.leakFlow > 0 ? " leak-path" : ""}`);
+    const end = state.sensors.get(f.to);
+    const showNumber = f.flow > 0.05 && isVertical(a, end);
+    w.label.textContent = showNumber ? `${f.flow.toFixed(1)} L/min` : "";
+    if (showNumber) {
+      w.label.setAttribute("x", Math.min(a.x, end.x) - 14);
+      w.label.setAttribute("y", (a.y + end.y) / 2 + 4);
+      w.label.setAttribute("text-anchor", "end");
     }
+  }
+  const supply = state.water.find((w) => w.pipe_id === null);
+  if (supply) {
+    supply.flow = total + IDLE_FLOW_LPM;
+    supply.el.setAttribute("class", `wat ${total > 0.05 ? "flowing" : "idle"}`);
+    supply.label.textContent = `${total.toFixed(1)} L/min`;
+  }
+  for (const tap of state.taps) {
+    if (!tap.el) continue;
+    tap.el.setAttribute("class", `tap${tap.open ? " open" : ""}`);
+    tap.title.textContent = tap.open ? `Tap in use · ${tap.lpm.toFixed(1)} L/min` : "Tap off";
   }
 }
 
@@ -206,19 +379,21 @@ function draw() {
   const maxY = Math.max(600, ...state.network.sensors.map((s) => s.y + 80));
   root.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
   root.classList.toggle("editing", state.editing);
+  const bandLayer = svg("g", { "pointer-events": "none" }, root);
   const pipesLayer = svg("g", {}, root);
+  const tapLayer = svg("g", {}, root);
   const waterLayer = svg("g", { "pointer-events": "none" }, root);
   const labelLayer = svg("g", {}, root);
   const markerLayer = svg("g", {}, root);
   const bulbLayer = svg("g", {}, root);
 
-  const floors = new Map();
-  for (const sensor of state.network.sensors) {
-    const match = sensor.sensor_id.match(/^L(\d+)-/);
-    if (match) floors.set(match[1], sensor.y);
-  }
-  for (const [floor, y] of floors) {
-    svg("text", { x: 20, y: y + 4, class: "floor-label" }, labelLayer).textContent = `Level ${floor}`;
+  state.supplyLine = null;
+  drawBuilding(bandLayer, labelLayer);
+  if (state.editing) {
+    for (const row of floorRows()) {
+      const match = row.sensors.map((s) => s.sensor_id.match(/^L(\d+)-/)).find(Boolean);
+      if (match) svg("text", { x: 20, y: row.y + 4, class: "floor-label" }, labelLayer).textContent = `Level ${match[1]}`;
+    }
   }
 
   for (const pipe of state.network.pipes) {
@@ -242,6 +417,8 @@ function draw() {
   }
 
   drawHeatmap(waterLayer, labelLayer);
+  buildTaps();
+  drawTaps(tapLayer);
   drawWater(waterLayer, labelLayer);
 
   if (state.leaks && !state.editing) {
@@ -1010,6 +1187,11 @@ async function loadTelemetry() {
     return;
   }
   renderFlowChart(state.telemetry);
+  const latest = state.telemetry.flow[state.telemetry.flow.length - 1];
+  if (latest) {
+    updateTaps(latest.metered_lpm);
+    refreshFlows();
+  }
   renderFeed(state.telemetry.readings);
   renderHealth(state.telemetry.readings);
 }

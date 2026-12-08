@@ -38,7 +38,7 @@ class TelemetrySimulator:
     WEAK_SIGNAL_DBM = -85.0
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
     MINUTES_PER_DAY = 24 * 60
-    CLOCK_NOW_AT_START = 60  # the demo opens at 01:00 so the 2 to 4 AM night-flow check comes round quickly
+    CLOCK_NOW_AT_START = 21 * 60  # opens at 21:00: evening use is visible, and the 2 to 4 AM check comes in 5 minutes
     # Typical metered demand (L/min) by hour: near zero overnight, peaks morning and evening.
     DEMAND_BY_HOUR = (0.2,) * 5 + (4.0,) + (22.0,) * 3 + (10.0,) * 8 + (14.0,) + (20.0,) * 4 + (6.0,) * 2
 

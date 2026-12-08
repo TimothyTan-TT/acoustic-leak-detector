@@ -69,10 +69,11 @@ def test_simulated_night_matches_leaks(leak_flow: float | None, expected: str) -
     view = simulator.snapshot(network, leaks)
     assert view.clock_minute_of_day == TelemetrySimulator.CLOCK_NOW_AT_START
     assert view.night_flow.state == "waiting"
-    for _ in range(12):  # 12 x 20 s = four building hours, past 04:00
+    minutes_to_after_check = (4 * 60 + 20 - TelemetrySimulator.CLOCK_NOW_AT_START) % (24 * 60)
+    for _ in range(minutes_to_after_check // 20):
         clock.now += timedelta(seconds=20)
         view = simulator.snapshot(network, leaks)
-    assert view.clock_minute_of_day == TelemetrySimulator.CLOCK_NOW_AT_START + 240
+    assert view.clock_minute_of_day == 4 * 60 + 20
     assert view.night_flow.state == expected
     night = [s for s in view.flow if 2 * 60 <= s.minute_of_day < 4 * 60]
     assert max(s.metered_lpm for s in night) < 15
