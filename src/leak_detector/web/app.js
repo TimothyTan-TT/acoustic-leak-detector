@@ -643,6 +643,7 @@ function expectedKind(eventType) {
 }
 
 function sensorName(id) {
+  if (!id) return "none";
   const sensor = state.sensors.get(id);
   return sensor ? `${sensor.label} (${id})` : id;
 }
@@ -680,7 +681,7 @@ function renderDetected(outcome) {
   report.className = "report";
   report.innerHTML = `
     <div class="banner pending">Sound detected · AI analysing…
-      <small>Closest: ${esc(sensorName(a.primary_sensor_id))} · Second: ${esc(sensorName(a.secondary_sensor_id))}</small>
+      ${a.primary_sensor_id ? `<small>Closest: ${esc(sensorName(a.primary_sensor_id))}${a.secondary_sensor_id ? ` · Second: ${esc(sensorName(a.secondary_sensor_id))}` : ""}</small>` : ""}
     </div>`;
   appendWaveforms(report, outcome);
 }
@@ -712,7 +713,7 @@ function renderReport(outcome) {
 
   report.innerHTML = `
     <div class="banner ${verdict.kind}">${verdict.text}${outcome.work_order ? ` · ${outcome.work_order}` : ""}
-      <small>Closest: ${esc(sensorName(analysis.primary_sensor_id))} · Second: ${esc(sensorName(analysis.secondary_sensor_id))}</small>
+      ${analysis.primary_sensor_id ? `<small>Closest: ${esc(sensorName(analysis.primary_sensor_id))}${analysis.secondary_sensor_id ? ` · Second: ${esc(sensorName(analysis.secondary_sensor_id))}` : ""}</small>` : ""}
     </div>
     <dl class="facts">
       <dt>Confidence</dt><dd>${percent(analysis.confidence)}</dd>
@@ -879,6 +880,16 @@ function clearRepairedAlert(active) {
   clearEventMarkers();
 }
 
+// Nothing to repair after a false alarm or a sensor fault, so its markers and blinking go by themselves.
+const CALM_MARKER_MS = 6000;
+function fadeEventMarkers(eventId) {
+  setTimeout(() => {
+    if (state.markers?.eventId !== eventId || state.editing) return;
+    clearEventMarkers();
+    draw();
+  }, CALM_MARKER_MS);
+}
+
 function clearEventMarkers() {
   state.alert = null;
   state.markers = null;
@@ -894,7 +905,8 @@ async function repairLeak(id) {
   if (markers) {
     const ids = [markers.eventId, markers.pendingId, ...(markers.causedIds ?? [])].filter(Boolean);
     const running = (state.leaks?.active ?? []).some((leak) => leak.leak_id !== id && ids.includes(leak.leak_id));
-    if (ids.includes(id) || !running) clearEventMarkers();
+    // While the AI is still working on an event, only a repair of that event's own leak clears it.
+    if (ids.includes(id) || (!running && !state.busy)) clearEventMarkers();
   }
   try {
     state.leaks = await api(`/api/leaks/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1027,7 +1039,7 @@ async function runEvent(request) {
       await sleep(ANALYSIS_REVEAL_MS);
       // Stage 2: AI verdict. Leaks keep blinking; false alarms and faults calm down.
       const verdict = verdictOf(outcome);
-      state.alert.phase = verdict.kind === "leak" ? "leak" : "calm";
+      if (state.alert) state.alert.phase = verdict.kind === "leak" ? "leak" : "calm";
       state.markers = {
         truth: outcome.scenario.location,
         estimate: analysis.estimated_location,
@@ -1036,6 +1048,7 @@ async function runEvent(request) {
         causedIds: outcome.caused_leak_ids ?? [], // pipes an earthquake cracked
       };
       if (state.repairedIds.has(outcome.event_id)) clearEventMarkers(); // repaired while the AI was still working
+      else if (outcome.scenario.event_type !== "leak" && !outcome.caused_leak_ids?.length) fadeEventMarkers(outcome.event_id);
       setNetwork(await api("/api/network")); // pick up sensors flagged as faulty
       renderReport(outcome);
       loadSummary(outcome);
