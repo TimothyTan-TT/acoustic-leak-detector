@@ -1,7 +1,7 @@
 # Acoustic Leak Detector (demo)
 
 Software side of the AI acoustic water leak detector hackathon concept. There is no
-hardware: a simulator plays the part of clamp-on pipe sensors in a small building.
+hardware: a simulator plays the part of clamp-on pipe sensors in a small building
 
 - **Dashboard** (`src/leak_detector`): FastAPI web app. Sensors are drawn as bulbs
   joined by pipes. When a sound is detected, the closest sensor blinks red and the
