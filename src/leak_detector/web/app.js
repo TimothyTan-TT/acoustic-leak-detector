@@ -1663,8 +1663,23 @@ function fillFloorTools() {
   select.replaceChildren(...rows.map((r, i) => new Option(`Level ${r.level} (${r.sensors.length} sensors)`, i)));
   if ([...select.options].some((o) => o.value === chosen)) select.value = chosen;
   else if (rows.length) select.value = String(rows.length - 1);
-  const riser = $("#riser-x");
-  if (!riser.value && state.draft.sensors.length) riser.value = Math.round(Math.max(...state.draft.sensors.map((s) => s.x)) + 380);
+  showRiserSpot();
+}
+
+// A new wing goes to the right of everything on the floors, a set gap clear of the last wing's east end.
+const WING_WEST = 190, WING_EAST = 170;
+function riserSpot() {
+  const rows = draftRows();
+  const xs = rows.flatMap((r) => r.sensors.map((s) => s.x));
+  if (!xs.length) return null;
+  const gap = Number($("#riser-gap").value);
+  const branches = $("#riser-branches").checked;
+  return Math.round(Math.max(...xs) + (gap > 0 ? gap : 100) + (branches ? WING_WEST : 0));
+}
+
+function showRiserSpot() {
+  const x = riserSpot();
+  $("#riser-where").textContent = x === null ? "" : `The new riser goes at x = ${x}, clear of the existing wings.`;
 }
 
 function runFloorTool(work) {
@@ -1745,7 +1760,8 @@ function addRiser(x, withBranches) {
   const d = state.draft;
   const rows = draftRows();
   if (!rows.length) throw new Error("Add at least one floor first.");
-  if (!(x >= 40 && x <= 3800)) throw new Error("Put the riser between x = 40 and 3800.");
+  if (x === null) throw new Error("Add at least one floor first.");
+  if (!(x >= 40 && x <= 3800)) throw new Error("The building is too wide for another riser here. Use a smaller gap.");
   const taken = new Set(d.sensors.map((s) => s.sensor_id));
   const pipeIds = new Set(d.pipes.map((p) => p.pipe_id));
   const used = new Set(d.sensors.map((s) => s.sensor_id.match(/^L\d+-([A-Z])$/)?.[1]).filter(Boolean));
@@ -1943,7 +1959,15 @@ function setupEditor() {
   $("#btn-add-floor").addEventListener("click", () => runFloorTool(() => copyFloor(draftRows().length - 1, 1)));
   $("#btn-remove-floor").addEventListener("click", () => runFloorTool(removeTopFloor));
   $("#btn-fill-taps").addEventListener("click", () => runFloorTool(() => fillEmptyBranches(Number($("#fill-tap-count").value))));
-  $("#btn-add-riser").addEventListener("click", () => runFloorTool(() => addRiser(Number($("#riser-x").value), $("#riser-branches").checked)));
+  $("#btn-add-riser").addEventListener("click", () =>
+    runFloorTool(() => {
+      const gap = Number($("#riser-gap").value);
+      if (!(gap >= 40 && gap <= 1000)) throw new Error("Set the gap from the last wing between 40 and 1000.");
+      addRiser(riserSpot(), $("#riser-branches").checked);
+    }),
+  );
+  $("#riser-gap").addEventListener("input", showRiserSpot);
+  $("#riser-branches").addEventListener("change", showRiserSpot);
   $("#btn-copy-layout").addEventListener("click", copyLayout);
   $("#btn-import-layout").addEventListener("click", importLayout);
   for (const button of document.querySelectorAll("[data-tool]")) button.addEventListener("click", () => setTool(button.dataset.tool));
