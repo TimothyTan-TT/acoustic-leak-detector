@@ -155,8 +155,9 @@ function verdictOf(outcome) {
   const analysis = outcome.analysis;
   if (!analysis) return { kind: "unheard", text: "Not detected" };
   if (analysis.is_leak) return { kind: "leak", text: `Leak: ${pretty(analysis.label)}` };
+  const quiet = analysis.label === null || analysis.label === "no_leak";
+  if (analysis.sensor_faults.length > 0 && quiet) return { kind: "fault", text: "Sensor fault" };
   if (analysis.is_false_alarm) return { kind: "false-alarm", text: `False alarm: ${pretty(analysis.label)}` };
-  if (analysis.sensor_faults.length > 0) return { kind: "fault", text: "Sensor fault" };
   return { kind: "false-alarm", text: "No leak" };
 }
 
