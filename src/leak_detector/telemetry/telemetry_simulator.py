@@ -64,18 +64,22 @@ class TelemetrySimulator:
         self._latest_taps: list[TapReading] = []
         self._night = NightFlowCheck()
         self._dry = False  # set by snapshot when every pump has failed
+        self._dry_taps: set[str] = set()  # taps in a zone whose pumps have all failed
         self._fresh_batteries: set[str] = set()  # batteries replaced before the sensor was first read
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
         leaks = list(leaks)
         now = self._clock()
-        leak_flow = sum(leak.flow_lpm for leak in leaks)
         real_taps = [(t.tap_id, network.tap_state(t.tap_id)) for t in network.taps]
         self._taps = real_taps or self._virtual_taps
         due = int((now - self._started).total_seconds() * self.DEMO_MINUTES_PER_SECOND) + self.HISTORY_MINUTES
         behind = due - self._minute
         self._dry = bool(network.pumps) and network.duty_pump_id is None  # every pump has failed: no water at all
+        # A zone whose pumps have all failed gets no water: its taps run dry and its leaks stop.
+        dry = network.dry_sensor_ids()
+        self._dry_taps = {t.tap_id for t in network.taps if self._pipe_dry(network, t.pipe_id, dry)}
+        leak_flow = sum(leak.flow_lpm for leak in leaks if not self._pipe_dry(network, leak.location.pipe_id, dry))
         for _ in range(min(behind, self.MAX_CATCH_UP_MINUTES)):
             self._step_flow(leak_flow)
         if behind > self.MAX_CATCH_UP_MINUTES:
@@ -170,6 +174,11 @@ class TelemetrySimulator:
         for _ in range(self.HISTORY_MINUTES):
             self._step_flow(leak_flow)
 
+    @staticmethod
+    def _pipe_dry(network: PipeNetwork, pipe_id: str, dry: set[str]) -> bool:
+        pipe = next((p for p in network.pipes if p.pipe_id == pipe_id), None)
+        return pipe is not None and pipe.start_sensor_id in dry and pipe.end_sensor_id in dry
+
     def minute_of_day(self, minute: int) -> int:
         return (self._clock_start - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
 
@@ -180,6 +189,11 @@ class TelemetrySimulator:
         if self._dry:
             self._latest_taps = [TapReading(tap_id=t.tap_id, open=False, flow_lpm=0.0) for t in self._latest_taps]
             leak_flow = 0.0
+        elif self._dry_taps:
+            self._latest_taps = [
+                TapReading(tap_id=t.tap_id, open=False, flow_lpm=0.0) if t.tap_id in self._dry_taps else t
+                for t in self._latest_taps
+            ]
         metered = round(sum(tap.flow_lpm for tap in self._latest_taps), 1)
         sample = FlowSample(
             minute=self._minute,

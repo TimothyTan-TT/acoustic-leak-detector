@@ -9,6 +9,7 @@ const state = {
   leakAges: new Map(), // leak_id -> the "how long" label beside its dot, updated in place every second
   view: "map", // which dashboard tab is showing
   healthPick: null, // sensor chosen in the health editor
+  unfedWarned: null, // parts no pump reaches, already pointed out on Save
   repairedIds: new Set(), // leaks the operator repaired, so a late AI verdict doesn't bring their markers back
   sensors: new Map(),
   pipes: new Map(),
@@ -42,6 +43,16 @@ const esc = (text) =>
 
 const $ = (selector) => document.querySelector(selector);
 
+// FastAPI validation errors come as a list; say which item and field in words instead of showing raw JSON.
+function readableDetail(detail) {
+  if (!Array.isArray(detail)) return JSON.stringify(detail);
+  const lines = detail.slice(0, 3).map((d) => {
+    const where = (d.loc ?? []).filter((part) => part !== "body").map((part) => (typeof part === "number" ? `#${part + 1}` : part)).join(" ");
+    return `${where ? `${where}: ` : ""}${String(d.msg ?? "invalid").replace(/^Value error, /, "")}`;
+  });
+  return lines.join("; ") + (detail.length > 3 ? ` (and ${detail.length - 3} more)` : "");
+}
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -51,7 +62,7 @@ async function api(path, options = {}) {
     let detail = `${response.status} ${response.statusText}`;
     try {
       const body = await response.json();
-      if (body.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      if (body.detail) detail = typeof body.detail === "string" ? body.detail : readableDetail(body.detail);
     } catch {
       /* keep status text */
     }
@@ -639,6 +650,13 @@ function pumpSet(sensorId, net = state.network) {
   return new Set([sensorId, ...[...near, ...shared].filter((id) => pumps.has(id))]);
 }
 
+// The pump now running in a pump's set, for the pump-failure report.
+function runningInSet(pumpId) {
+  const set = pumpSet(pumpId);
+  const running = state.network.sensors.find((s) => set.has(s.sensor_id) && s.kind === "pump" && !s.standby && !s.failed);
+  return running ? sensorName(running.sensor_id) : "No pump in this set: the floors it feeds have no water";
+}
+
 async function repairPump(sensor) {
   try {
     setNetwork(await api(`/api/pumps/${encodeURIComponent(sensor.sensor_id)}/repair`, { method: "POST" }));
@@ -761,7 +779,7 @@ function renderReport(outcome) {
     const p = outcome.pump_failure;
     report.innerHTML = `<div class="banner pump-failed">${esc(verdict.text)}<small>${esc(outcome.note ?? "")}</small></div>
       <dl class="facts"><dt>Failed pump</dt><dd>${esc(sensorName(p.failed_pump_id))}</dd>
-      <dt>Now running</dt><dd>${esc(p.takeover_pump_id ? sensorName(p.takeover_pump_id) : state.network.sensors.find((s) => s.kind === "pump" && !s.standby && !s.failed)?.sensor_id ?? "No pump: no water supply")}</dd>
+      <dt>Now running</dt><dd>${esc(p.takeover_pump_id ? sensorName(p.takeover_pump_id) : runningInSet(p.failed_pump_id))}</dd>
       <dt>Next step</dt><dd>Send a technician to the pump room. Click the failed pump (✕) on the map once it is repaired.</dd></dl>`;
     return;
   }
@@ -889,8 +907,20 @@ function sensorAlerts() {
   if (failed.length && noSupply()) {
     alerts.push({ level: "critical", text: "No water supply: every pump has failed", title: `Failed: ${failed.map((p) => p.sensor_id).join(", ")}. Click a failed pump (✕) on the map to repair it.`, view: "map" });
   } else if (failed.length) {
-    const running = pumps.find((p) => !p.standby && !p.failed);
-    alerts.push({ level: "critical", text: `Pump ${failed.map((p) => p.sensor_id).join(", ")} failed${running ? ` · ${running.sensor_id} running` : ""}`, title: "No standby left if the running pump fails too. Click the failed pump (✕) on the map to repair it.", view: "map" });
+    // One alert per pump set with a failure: each set (zone) runs its own pump.
+    const done = new Set();
+    for (const pump of failed) {
+      if (done.has(pump.sensor_id)) continue;
+      const set = pumpSet(pump.sensor_id);
+      const members = pumps.filter((p) => set.has(p.sensor_id));
+      members.forEach((p) => done.add(p.sensor_id));
+      const down = members.filter((p) => p.failed).map((p) => p.sensor_id).join(", ");
+      const running = members.find((p) => !p.standby && !p.failed);
+      const spare = members.some((p) => p.standby && !p.failed);
+      alerts.push(running
+        ? { level: "critical", text: `Pump ${down} failed · ${running.sensor_id} running`, title: `${spare ? "A standby pump is still ready." : "No standby left if the running pump fails too."} Click the failed pump (✕) on the map to repair it.`, view: "map" }
+        : { level: "critical", text: `No water from pump set ${members.map((p) => p.sensor_id).join("/")}: ${down} failed`, title: "The floors this pump set feeds have no water. Click a failed pump (✕) on the map to repair it.", view: "map" });
+    }
   }
   const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal");
   if (fault.length) alerts.push({ level: "warn", text: `Sensor fault: ${fault.length > 2 ? `${fault.length} sensors` : ids(fault)}`, title: `${ids(fault)}. Check the clamp and wiring, then set it back to Listening on the Sensors tab.`, view: "sensors" });
@@ -1297,8 +1327,28 @@ function editBulbClass(sensor) {
   return `edit${selected ? " selected" : ""}${state.pipeStart === sensor.sensor_id ? " pending" : ""}`;
 }
 
+// Each pump set runs one pump, whatever was added, deleted or ticked: keep `prefer` running if it is set to run,
+// else the set's first running pump, else its first pump that isn't `avoid`.
+function oneDutyPerSet(d, prefer = null, avoid = null) {
+  const done = new Set();
+  for (const pump of d.sensors.filter((s) => s.kind === "pump")) {
+    if (done.has(pump.sensor_id)) continue;
+    const set = pumpSet(pump.sensor_id, d);
+    const members = d.sensors.filter((s) => s.kind === "pump" && set.has(s.sensor_id));
+    for (const m of members) done.add(m.sensor_id);
+    const keep = (prefer && members.includes(prefer) && !prefer.standby ? prefer : null)
+      ?? members.find((m) => !m.standby && m !== avoid) ?? members.find((m) => m !== avoid) ?? members[0];
+    for (const m of members) {
+      m.standby = m !== keep;
+      if (/^(Duty|Standby) pump /.test(m.label)) m.label = m.label.replace(/^(Duty|Standby)/, m.standby ? "Standby" : "Duty");
+    }
+  }
+  for (const s of d.sensors) if (s.kind !== "pump") delete s.standby;
+}
+
 function showDraft() {
   const d = state.draft;
+  oneDutyPerSet(d);
   renumberUnits();
   state.network = { sensors: d.sensors.map((s) => ({ ...s, status: "edit" })), pipes: d.pipes };
   state.sensors = new Map(state.network.sensors.map((s) => [s.sensor_id, s]));
@@ -1380,9 +1430,14 @@ function onCanvasClick(event) {
   if (!state.editing || event.target !== $("#network")) return;
   if (state.tool === "sensor") {
     const point = snapPoint(svgPoint(event), event, null);
-    const id = addSensorAt(point);
-    if ($("#auto-join").checked) joinToNearest(id);
-    state.selected = { kind: "sensor", id };
+    try {
+      const id = addSensorAt(point);
+      if ($("#auto-join").checked) joinToNearest(id);
+      state.selected = { kind: "sensor", id };
+      setEditorError("");
+    } catch (error) {
+      setEditorError(error.message);
+    }
   } else if (state.tool === "pump") {
     const point = snapPoint(svgPoint(event), event, null);
     const id = state.draft.sensors.some((s) => s.sensor_id === "HDR") ? addPumpToHeader(point) : addPumpSet(point);
@@ -1456,7 +1511,9 @@ function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
 function addPumpToHeader(point) {
   const d = state.draft;
   const header = d.sensors.find((s) => s.sensor_id === "HDR");
-  const pumps = d.sensors.filter((s) => s.kind === "pump");
+  // Only the pumps on this header: another zone's pumps have their own room.
+  const onHeader = new Set(d.pipes.flatMap((p) => (p.start_sensor_id === "HDR" ? [p.end_sensor_id] : p.end_sensor_id === "HDR" ? [p.start_sensor_id] : [])));
+  const pumps = d.sensors.filter((s) => s.kind === "pump" && onHeader.has(s.sensor_id));
   const taken = new Set(d.sensors.map((s) => s.sensor_id));
   const id = nextId("PUMP-", taken);
   // Line it up with the other pumps when there are any; otherwise put it where it was clicked.
@@ -1469,7 +1526,7 @@ function addPumpToHeader(point) {
 
 // Snap: line a sensor up with another sensor's row or column when it comes within a few pixels,
 // otherwise round to a 10 px grid. Untick "Snap" or hold Alt while dragging to place freely.
-const SNAP_GRID = 10, SNAP_ALIGN = 14;
+const SNAP_GRID = 10, SNAP_ALIGN = 14, MIN_SENSOR_GAP = 16;
 function snapOn(event) {
   return $("#snap").checked && !event.altKey;
 }
@@ -1506,8 +1563,13 @@ function onEditPipeClick(pipe, event) {
     const id = addTap(pipe, fractionAlong(pipe, svgPoint(event)));
     state.selected = { kind: "tap", id };
   } else if (state.tool === "sensor") {
-    const id = splitPipeWithSensor(pipe, fractionAlong(pipe, svgPoint(event)));
-    state.selected = { kind: "sensor", id };
+    try {
+      const id = splitPipeWithSensor(pipe, fractionAlong(pipe, svgPoint(event)));
+      state.selected = { kind: "sensor", id };
+      setEditorError("");
+    } catch (error) {
+      setEditorError(error.message);
+    }
   } else {
     state.selected = { kind: "pipe", id: pipe.pipe_id };
   }
@@ -1580,7 +1642,10 @@ function onDragMove(event) {
     return;
   }
   const spec = state.draft.sensors.find((s) => s.sensor_id === state.drag.id);
-  Object.assign(spec, snapPoint(svgPoint(event), event, spec));
+  const to = snapPoint(svgPoint(event), event, spec);
+  // Never drop a sensor on top of another one: the two bulbs couldn't be told apart or clicked.
+  if (state.draft.sensors.some((s) => s !== spec && Math.hypot(s.x - to.x, s.y - to.y) < MIN_SENSOR_GAP)) return;
+  Object.assign(spec, to);
   keepTapsInPlace(state.drag.taps ?? []);
   state.drag.moved = true;
   showDraft();
@@ -1603,6 +1668,8 @@ function pipeLevel(pipe) {
 
 function addSensorAt({ x, y }) {
   const d = state.draft;
+  const near = d.sensors.find((s) => Math.hypot(s.x - x, s.y - y) < MIN_SENSOR_GAP);
+  if (near) throw new Error(`Too close to ${near.sensor_id}: put the new sensor a little further away.`);
   const level = levelAt(y);
   const id = nextId(level ? `L${level}-S` : "S", new Set(d.sensors.map((s) => s.sensor_id)));
   d.sensors.push({ sensor_id: id, label: level ? `Level ${level} sensor ${id.split("-S")[1]}` : `Sensor ${id.slice(1)}`, x, y });
@@ -1724,7 +1791,7 @@ function renumberUnits() {
 
 // Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first.
 function spreadTaps(pipe, count) {
-  if (!(count >= 0 && count <= 12)) throw new Error("Use between 0 and 12 taps on one pipe.");
+  if (!(Number.isInteger(count) && count >= 0 && count <= 12)) throw new Error("Use a whole number of taps, 0 to 12, on one pipe.");
   const d = state.draft;
   const old = d.taps.filter((t) => t.pipe_id === pipe.pipe_id).sort((x, y) => x.position_fraction - y.position_fraction);
   d.taps = d.taps.filter((t) => t.pipe_id !== pipe.pipe_id);
@@ -1743,6 +1810,7 @@ function isBranch(pipe) {
 
 function fillEmptyBranches(count) {
   const d = state.draft;
+  if (!(Number.isInteger(count) && count >= 1 && count <= 12)) throw new Error("Use a whole number of taps per branch, 1 to 12.");
   const empty = d.pipes.filter((p) => isBranch(p) && !d.taps.some((t) => t.pipe_id === p.pipe_id));
   if (!empty.length) throw new Error("Every branch pipe already has taps.");
   for (const pipe of [...empty].sort((x, y) => Math.min(...ends(x)) - Math.min(...ends(y)))) spreadTaps(pipe, count);
@@ -1807,8 +1875,8 @@ function riserSpot() {
 }
 
 // Make room on the left: move the whole building right so a new wing at x keeps its west branch on the drawing.
-function roomOnLeft(x, branches) {
-  const need = 60 + (branches ? WING_WEST : 0) - x;
+function roomOnLeft(x, branches, ownPumps = false) {
+  const need = 60 + Math.max(branches ? WING_WEST : 0, ownPumps ? PUMP_SPACING / 2 : 0) - x;
   if (need <= 0) return x;
   for (const s of state.draft.sensors) s.x += need;
   return x + need;
@@ -1820,15 +1888,31 @@ function showRiserSpot() {
   $("#riser-where").textContent = x === null ? "" : `The new riser goes ${side} (x = ${x}), clear of the existing wings${x < 60 + WING_WEST ? "; the building shifts right to make room" : ""}.`;
 }
 
+// The server's limits for a building (see BuildingLayout and SensorSpec).
+const LAYOUT_LIMITS = { sensors: 200, pipes: 400, taps: 800, size: 4000 };
+function checkDraftLimits(d) {
+  for (const [key, label] of [["sensors", "sensors"], ["pipes", "pipes"], ["taps", "taps"]]) {
+    const n = (d[key] ?? []).length;
+    if (n > LAYOUT_LIMITS[key]) throw new Error(`That would make ${n} ${label}; a building can have at most ${LAYOUT_LIMITS[key]}.`);
+  }
+  if (d.sensors.some((s) => s.x < 0 || s.y < 0 || s.x > LAYOUT_LIMITS.size || s.y > LAYOUT_LIMITS.size)) {
+    throw new Error(`That would go past the edge of the drawing (${LAYOUT_LIMITS.size} px). Use a smaller gap, fewer copies, or remove a wing first.`);
+  }
+}
+
+// Floor and riser tools change many things at once: if the result breaks a limit, nothing is changed.
 function runFloorTool(work) {
+  const before = JSON.stringify(state.draft);
   try {
     work();
+    checkDraftLimits(state.draft);
     setEditorError("");
     state.selected = null;
-    showDraft();
   } catch (error) {
+    state.draft = JSON.parse(before);
     setEditorError(error.message);
   }
+  showDraft();
 }
 
 function uniqueId(base, taken) {
@@ -1846,7 +1930,7 @@ function copyFloor(index, count) {
   const d = state.draft;
   let rows = draftRows();
   if (!rows[index]) throw new Error("Pick a floor to copy.");
-  if (!(count >= 1 && count <= 10)) throw new Error("Make between 1 and 10 copies at a time.");
+  if (!(Number.isInteger(count) && count >= 1 && count <= 10)) throw new Error("Make a whole number of copies, 1 to 10, at a time.");
   const gap = rows.length > 1 ? Math.abs(rows[rows.length - 1].y - rows[rows.length - 2].y) : 120;
   const room = rows[rows.length - 1].y - gap * count - 40;
   if (room < 0) for (const s of d.sensors) s.y += -room; // make space above by moving the building down
@@ -2001,7 +2085,9 @@ function renderSelection() {
   });
   $("#sel-length")?.addEventListener("input", (e) => {
     const value = Number(e.target.value);
-    if (value > 0) item.length_m = value;
+    const fits = value >= 0.5 && value <= 500;
+    if (fits) item.length_m = value;
+    setEditorError(fits || e.target.value === "" ? "" : `A pipe is 0.5 to 500 m long; it stays at ${item.length_m} m.`);
   });
   $("#sel-position")?.addEventListener("change", (e) => {
     const value = Number(e.target.value);
@@ -2014,7 +2100,10 @@ function renderSelection() {
     showDraft();
   });
   $("#sel-standby")?.addEventListener("change", (e) => {
+    // Running one pump puts the rest of its set on standby; standing the running pump down hands over to the next.
     item.standby = e.target.checked;
+    oneDutyPerSet(state.draft, item.standby ? null : item, item.standby ? item : null);
+    setEditorError(item.standby || e.target.checked === item.standby ? "" : "This is the only pump in its set, so it keeps running.");
     showDraft();
   });
   const tapCountChange = (delta) => {
@@ -2035,6 +2124,24 @@ function renderSelection() {
   });
 }
 
+function unfedSensors(d) {
+  const pumps = d.sensors.filter((s) => s.kind === "pump").map((s) => s.sensor_id);
+  if (!pumps.length) return [];
+  const seen = new Set(pumps);
+  const todo = [...pumps];
+  while (todo.length) {
+    const n = todo.pop();
+    for (const p of d.pipes) {
+      const other = p.start_sensor_id === n ? p.end_sensor_id : p.end_sensor_id === n ? p.start_sensor_id : null;
+      if (other && !seen.has(other)) {
+        seen.add(other);
+        todo.push(other);
+      }
+    }
+  }
+  return d.sensors.filter((s) => !seen.has(s.sensor_id)).map((s) => s.sensor_id);
+}
+
 function describeError(error) {
   return error.message.replace(/^\[|\]$/g, "").replace(/Value error, /g, "");
 }
@@ -2042,6 +2149,9 @@ function describeError(error) {
 async function saveDraft() {
   const d = state.draft;
   d.name = $("#layout-name").value.trim() || "Custom building";
+  for (const item of [...d.sensors, ...d.pipes, ...d.taps]) {
+    if (!item.label?.trim()) item.label = item.sensor_id ?? item.pipe_id ?? item.tap_id; // a cleared name falls back to the id
+  }
   if (d.sensors.length < 2 || d.pipes.length < 1) {
     setEditorError("A building needs at least two sensors and one pipe.");
     return;
@@ -2052,6 +2162,15 @@ async function saveDraft() {
     setEditorError(`Connect or delete sensors without a pipe: ${loose.join(", ")}.`);
     return;
   }
+  // Parts of the building that no pump reaches get no water. Say so once; a second Save keeps it as drawn.
+  const unfed = unfedSensors(d);
+  const key = unfed.join();
+  if (unfed.length && state.unfedWarned !== key) {
+    state.unfedWarned = key;
+    setEditorError(`No pump reaches ${unfed.length} sensor${unfed.length > 1 ? "s" : ""} (${unfed.slice(0, 6).join(", ")}${unfed.length > 6 ? ", …" : ""}), so they get no water. Pipe them to the rest of the building, or click Save again to keep it like this.`);
+    return;
+  }
+  state.unfedWarned = null;
   try {
     await api("/api/layout", { method: "PUT", body: JSON.stringify(d) });
     await closeEditor();
@@ -2114,10 +2233,11 @@ function setupEditor() {
   $("#btn-add-riser").addEventListener("click", () =>
     runFloorTool(() => {
       const gap = Number($("#riser-gap").value);
-      if (!(gap >= 40 && gap <= 1000)) throw new Error("Set the gap from the last wing between 40 and 1000.");
+      if (!(gap >= 40 && gap <= 1000)) throw new Error("Set the gap from the nearest wing between 40 and 1000.");
       const branches = $("#riser-branches").checked;
       const spot = riserSpot();
-      addRiser(spot === null ? null : roomOnLeft(spot, branches), branches, $("#riser-own-pumps").checked);
+      const ownPumps = $("#riser-own-pumps").checked;
+      addRiser(spot === null ? null : roomOnLeft(spot, branches, ownPumps), branches, ownPumps);
     }),
   );
   $("#riser-gap").addEventListener("input", showRiserSpot);
