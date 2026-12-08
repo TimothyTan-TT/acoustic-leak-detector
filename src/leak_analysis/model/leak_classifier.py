@@ -87,7 +87,10 @@ class LeakClassifier:
             "regressor": self._regressor,
             "info": self._info.model_dump(mode="json") if self._info else None,
         }
-        joblib.dump(payload, path)
+        # Write beside the target and swap it in, so a crash mid-write never leaves a broken model file.
+        partial = path.with_name(f"{path.name}.partial")
+        joblib.dump(payload, partial)
+        partial.replace(path)
 
     @classmethod
     def load(cls, path: Path) -> "LeakClassifier":

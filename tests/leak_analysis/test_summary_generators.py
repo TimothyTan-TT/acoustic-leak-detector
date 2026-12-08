@@ -75,3 +75,9 @@ def test_connection_error_falls_back() -> None:
     error = anthropic.APIConnectionError(request=SimpleNamespace())  # type: ignore[arg-type]
     generator = ClaudeSummaryGenerator(TemplateSummaryGenerator(), client=_client(_FakeMessages(error=error)))
     assert generator.summarize(_result()).source is SummarySource.TEMPLATE
+
+
+def test_unexpected_error_falls_back() -> None:
+    error = TypeError("create() got an unexpected keyword argument 'fallbacks'")
+    generator = ClaudeSummaryGenerator(TemplateSummaryGenerator(), client=_client(_FakeMessages(error=error)))
+    assert generator.summarize(_result()).source is SummarySource.TEMPLATE

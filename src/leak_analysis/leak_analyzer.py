@@ -57,6 +57,7 @@ class LeakAnalyzer:
         self._summary_generator = summary_generator
         self._feature_builder = feature_builder or EventFeatureBuilder()
         self._fault_detector = fault_detector or SensorFaultDetector()
+        self._recording_fault_detector = SensorFaultDetector.for_recordings()
         self._localiser = localiser or LeakLocaliser()
 
     @classmethod
@@ -85,8 +86,8 @@ class LeakAnalyzer:
             return None
         try:
             return LeakClassifier.load(path)
-        except ValueError as error:
-            logger.warning("Ignoring saved model: %s", error)
+        except Exception as error:  # any unreadable model file is retrained, not fatal
+            logger.warning("Ignoring saved model %s: %r", path, error)
             return None
 
     def model_info(self) -> ModelInfo | None:
@@ -122,20 +123,20 @@ class LeakAnalyzer:
         slices' class probabilities are averaged. With only one sensor there is
         no secondary sensor and no position estimate.
         """
-        reading = SensorReading(
-            sensor_id=sensor_id, position_m=0.0, sample_rate_hz=clip.sample_rate_hz, samples=clip.samples.tolist()
-        )
         event_id = event_id or f"rec-{uuid.uuid4().hex[:12]}"
-        fault = self._fault_detector.detect(reading)
-        if fault is not None:
-            result = self._no_verdict(event_id, pipe_id, [fault])
+        all_slices = [
+            SensorReading(
+                sensor_id=sensor_id, position_m=0.0, sample_rate_hz=clip.sample_rate_hz, samples=part.tolist()
+            )
+            for part in self._segmenter.split(clip.samples, clip.sample_rate_hz)
+        ]
+        # Judge each 1 s slice on its own: a few clipped or silent moments should not void the whole file.
+        faults = [self._recording_fault_detector.detect(part) for part in all_slices]
+        slices = [part for part, fault in zip(all_slices, faults, strict=True) if fault is None]
+        if not slices:
+            first = next((fault for fault in faults if fault is not None), None)
+            result = self._no_verdict(event_id, pipe_id, [first] if first is not None else [])
         else:
-            slices = [
-                SensorReading(
-                    sensor_id=sensor_id, position_m=0.0, sample_rate_hz=clip.sample_rate_hz, samples=part.tolist()
-                )
-                for part in self._segmenter.split(clip.samples, clip.sample_rate_hz)
-            ]
             features = np.vstack([self._feature_builder.build([part]) for part in slices])
             prediction = self._current().predict_average(features)
             result = self._verdict(

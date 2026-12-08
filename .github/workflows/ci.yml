@@ -73,14 +73,19 @@ jobs:
       - name: Smoke test
         run: |
           docker run -d --name app -p 8000:8000 leak-detector:ci
+          healthy=false
           for i in $(seq 1 30); do
-            curl -fsS http://localhost:8000/health && break
+            if curl -fsS http://localhost:8000/health; then healthy=true; break; fi
             sleep 2
           done
+          if [ "$healthy" != true ]; then echo "App never became healthy"; exit 1; fi
           curl -fsS http://localhost:8000/api/network > /dev/null
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{"event_type":"leak"}' http://localhost:8000/api/simulations > /dev/null
-          docker logs app
-          docker rm -f app
+      - name: Container logs
+        if: always()
+        run: |
+          docker logs app || true
+          docker rm -f app || true
 
   publish:
     name: Publish image to GHCR

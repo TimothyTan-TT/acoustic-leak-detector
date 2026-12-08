@@ -16,7 +16,7 @@ dependencies = [
     "scipy>=1.13",
     "scikit-learn>=1.5",
     "joblib>=1.4",
-    "anthropic>=0.75",
+    "anthropic>=2.18",  # needs fallbacks= and output_config=
 ]
 
 [project.optional-dependencies]

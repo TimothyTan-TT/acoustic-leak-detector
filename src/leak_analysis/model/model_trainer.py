@@ -65,7 +65,9 @@ class ModelTrainer:
             intensities=simulated.intensities,
             weights=np.full(len(simulated), self.SIMULATED_HALF_WEIGHT_AT / (self.SIMULATED_HALF_WEIGHT_AT + n_real)),
         )
-        real = RecordingDatasetBuilder(feature_builder, fault_detector).build(self._recordings, self._real_weight)
+        real = RecordingDatasetBuilder(feature_builder, SensorFaultDetector.for_recordings()).build(
+            self._recordings, self._real_weight
+        )
         sim_train_idx, sim_test_idx = train_test_split(
             np.arange(len(simulated)), test_size=0.25, random_state=self._seed, stratify=simulated.labels
         )

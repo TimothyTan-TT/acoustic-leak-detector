@@ -26,6 +26,15 @@ class SensorFaultDetector:
         self._clip_level = clip_level
         self._min_clipped_samples = min_clipped_samples
 
+    @classmethod
+    def for_recordings(cls) -> "SensorFaultDetector":
+        """Looser checks for uploaded recordings, which keep their own gain.
+
+        A file normalised to full scale touches 1.0 now and then, and a phone recording can sit far
+        below the simulator's noise floor, so only near-silence and heavy clipping (1% of a slice) count.
+        """
+        return cls(detached_rms=1e-5, min_clipped_samples=80)
+
     def detect(self, reading: SensorReading) -> SensorFault | None:
         """Return the fault on this reading, or ``None`` if it looks healthy."""
         x = np.asarray(reading.samples, dtype=np.float64)

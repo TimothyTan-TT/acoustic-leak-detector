@@ -1,3 +1,4 @@
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +171,32 @@ def test_silent_recording_is_a_fault(analyzer: LeakAnalyzer) -> None:
     assert result.label is None
     assert result.sensor_faults[0].fault_kind is FaultKind.FLAT_LINE
     assert "fault" in result.summary
+
+
+def test_full_scale_upload_is_still_judged(analyzer: LeakAnalyzer) -> None:
+    clip = WavLoader().load(simulated_wav(ScenarioSpec.leak(0.9, 3.0), seed=12))
+    loud = clip.samples / np.max(np.abs(clip.samples))  # normalised in an audio editor: peaks touch 1.0
+    quiet = clip.samples * 10 ** (-62 / 20) / np.sqrt(np.mean(clip.samples**2))  # a quiet phone recording
+    for samples in (loud, quiet):
+        result = analyzer.analyze_recording(dataclasses.replace(clip, samples=samples))
+        assert result.label is not None
+        assert result.sensor_faults == []
+
+
+def test_corrupt_model_file_is_retrained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = model_trainer.ModelTrainer.__init__
+
+    def small(self, n_events=80, n_estimators=10, seed=4, **kwargs):  # type: ignore[no-untyped-def]
+        original(self, n_events=80, n_estimators=10, seed=4, **kwargs)
+
+    monkeypatch.setattr(model_trainer.ModelTrainer, "__init__", small)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    path = tmp_path / "half-written.joblib"
+    path.write_bytes(b"\x80\x04truncated")
+    analyzer = LeakAnalyzer.load_default(path)
+    assert analyzer.model_info() is not None
+    assert LeakClassifier.load(path).info == analyzer.model_info()
+    assert not path.with_name(f"{path.name}.partial").exists()
 
 
 def test_retrain_swaps_and_saves_model(

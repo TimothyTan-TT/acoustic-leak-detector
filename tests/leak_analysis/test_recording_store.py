@@ -37,3 +37,15 @@ def test_rejects_unsafe_ids(tmp_path: Path) -> None:
 
 def test_default_uses_environment(isolated_recordings: Path) -> None:
     assert RecordingStore.default().root == isolated_recordings
+
+
+def test_damaged_metadata_and_vanished_audio_are_skipped(tmp_path: Path) -> None:
+    store = RecordingStore(tmp_path / "recs")
+    good = store.save(_clip(), LeakKind.NO_LEAK)
+    broken = store.save(_clip(), LeakKind.SMALL_LEAK)
+    (tmp_path / "recs" / f"{broken.recording_id}.json").write_text("", encoding="utf-8")
+    assert store.list_recordings() == [good]
+    gone = store.save(_clip(), LeakKind.LARGE_LEAK)
+    (tmp_path / "recs" / f"{gone.recording_id}.wav").write_bytes(b"not a wav")
+    assert [r for r, _ in store.load_all()] == [good]
+    assert not list((tmp_path / "recs").glob("*.partial"))

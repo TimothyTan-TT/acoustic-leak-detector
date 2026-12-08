@@ -1,5 +1,6 @@
 """Keeps labelled recordings on disk as WAV plus JSON metadata."""
 
+import logging
 import os
 import threading
 import uuid
@@ -12,6 +13,8 @@ from leak_analysis.domain.labelled_recording import LabelledRecording
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.noise_source import NoiseSource
 from leak_analysis.recordings.audio_clip import AudioClip
+
+logger = logging.getLogger(__name__)
 
 
 class RecordingStore:
@@ -67,18 +70,24 @@ class RecordingStore:
         with self._lock:
             self._root.mkdir(parents=True, exist_ok=True)
             wavfile.write(self._wav_path(record.recording_id), clip.sample_rate_hz, pcm)
-            self._json_path(record.recording_id).write_text(record.model_dump_json(indent=2), encoding="utf-8")
+            # Write the metadata beside its final name and swap it in, so readers never see half a file.
+            partial = self._root / f"{record.recording_id}.json.partial"
+            partial.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+            partial.replace(self._json_path(record.recording_id))
         return record
 
     def list_recordings(self) -> list[LabelledRecording]:
         """All stored recordings, oldest first."""
         if not self._root.exists():
             return []
-        records = [
-            LabelledRecording.model_validate_json(path.read_text(encoding="utf-8"))
-            for path in self._root.glob("*.json")
-            if self._wav_path(path.stem).exists()
-        ]
+        records: list[LabelledRecording] = []
+        for path in self._root.glob("*.json"):
+            if not self._wav_path(path.stem).exists():
+                continue
+            try:
+                records.append(LabelledRecording.model_validate_json(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as error:
+                logger.warning("Skipping unreadable recording metadata %s: %s", path.name, error)
         return sorted(records, key=lambda record: record.created_at)
 
     def load_clip(self, recording_id: str) -> AudioClip:
@@ -96,7 +105,14 @@ class RecordingStore:
 
     def load_all(self) -> list[tuple[LabelledRecording, AudioClip]]:
         """Every stored recording with its audio."""
-        return [(record, self.load_clip(record.recording_id)) for record in self.list_recordings()]
+        loaded: list[tuple[LabelledRecording, AudioClip]] = []
+        for record in self.list_recordings():
+            try:
+                loaded.append((record, self.load_clip(record.recording_id)))
+            except (KeyError, OSError, ValueError) as error:
+                # Deleted while we were reading, or a damaged WAV: train without it.
+                logger.warning("Skipping recording %s: %r", record.recording_id, error)
+        return loaded
 
     def delete(self, recording_id: str) -> bool:
         """Remove a recording; return whether it existed."""

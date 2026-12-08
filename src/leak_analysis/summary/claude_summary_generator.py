@@ -55,14 +55,14 @@ class ClaudeSummaryGenerator(SummaryGenerator):
                 fallbacks="default",
                 messages=[{"role": "user", "content": json.dumps(payload)}],
             )
-        except anthropic.APIConnectionError as error:
-            logger.warning("Claude unreachable, using template summary: %s", error)
-            return self._fallback.summarize(result)
-        except anthropic.RateLimitError as error:
-            logger.warning("Claude rate limited, using template summary: %s", error)
+        except (anthropic.APIConnectionError, anthropic.RateLimitError) as error:
+            logger.warning("Claude unreachable or rate limited, using template summary: %s", error)
             return self._fallback.summarize(result)
         except anthropic.APIStatusError as error:
             logger.warning("Claude returned %s, using template summary", error.status_code)
+            return self._fallback.summarize(result)
+        except Exception:  # a summary is never worth a failed request (e.g. an SDK too old for these options)
+            logger.exception("Claude summary failed, using template summary")
             return self._fallback.summarize(result)
         if response.stop_reason == "refusal":
             logger.warning("Claude declined to summarise, using template summary")

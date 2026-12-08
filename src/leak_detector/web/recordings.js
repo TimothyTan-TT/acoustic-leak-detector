@@ -160,11 +160,14 @@ function appendWave(container, samples) {
 }
 
 async function summarise(eventId) {
+  const box = $("#rec-summary"); // a newer upload may replace this box before the summary arrives
   try {
     const s = await api(`/api/recordings/analyses/${encodeURIComponent(eventId)}/summary`, { method: "POST" });
-    $("#rec-summary").innerHTML = `${esc(s.summary)}<span class="source">${s.source === "claude" ? "Written by Claude" : "Template summary (no API key set)"}</span>`;
+    if ($("#rec-summary") !== box) return;
+    box.innerHTML = `${esc(s.summary)}<span class="source">${s.source === "claude" ? "Written by Claude" : "Template summary (no API key set)"}</span>`;
   } catch {
-    $("#rec-summary").innerHTML = `<span class="muted">The summary could not be written.</span>`;
+    if ($("#rec-summary") !== box) return;
+    box.innerHTML = `<span class="muted">The summary could not be written.</span>`;
   }
 }
 
