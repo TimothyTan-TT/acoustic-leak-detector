@@ -225,10 +225,15 @@ class MonitoringService:
         takeover = self._network.fail_pump(plan.pump_id)
         if takeover is not None:
             note = f"Pump {plan.pump_id} failed. Standby pump {takeover} took over, so water supply continues."
-        elif self._network.duty_pump_id is not None:
-            note = f"Standby pump {plan.pump_id} failed. The running pump is unaffected, but there is no backup."
-        else:
+        elif self._network.duty_pump_id is None:
             note = f"Pump {plan.pump_id} failed and no working pump is left: the building has no water supply."
+        elif self._network.pump_set(plan.pump_id) - {plan.pump_id} <= self._network.failed_pump_ids:
+            note = (
+                f"Pump {plan.pump_id} failed and no other pump in its set works: "
+                "the floors it feeds have no water until it is repaired."
+            )
+        else:
+            note = f"Standby pump {plan.pump_id} failed. The running pump is unaffected, but there is no backup."
         return SimulationOutcome(
             event_id=event_id,
             created_at=datetime.now(UTC),

@@ -60,7 +60,20 @@ class PipeNetwork:
             (Tap(t.tap_id, t.label, t.pipe_id, t.position_fraction) for t in taps),
         )
         network._standby = {s.sensor_id for s in layout.sensors if s.standby}
+        network._one_duty_pump_per_set()
         return network
+
+    def _one_duty_pump_per_set(self) -> None:
+        """Each pump set runs one pump: the first listed if none is set to run, the first running if several are."""
+        done: set[str] = set()
+        for pump in self.pumps:
+            if pump.sensor_id in done:
+                continue
+            members = [p.sensor_id for p in self.pumps if p.sensor_id in self.pump_set(pump.sensor_id)]
+            done.update(members)
+            running = [m for m in members if m not in self._standby]
+            self._standby.update(members)
+            self._standby.discard(running[0] if running else members[0])
 
     @property
     def pumps(self) -> list[Sensor]:
@@ -99,9 +112,37 @@ class PipeNetwork:
         return sensor_id in self._failed
 
     @property
+    def failed_pump_ids(self) -> set[str]:
+        return set(self._failed)
+
+    @property
     def duty_pump_id(self) -> str | None:
         """The pump that is running, if any."""
         return next((p.sensor_id for p in self.pumps if p.sensor_id not in self._standby), None)
+
+    @property
+    def running_pump_ids(self) -> list[str]:
+        """Every pump that is running: one per working pump set."""
+        return [p.sensor_id for p in self.pumps if p.sensor_id not in self._standby]
+
+    def dry_sensor_ids(self) -> set[str]:
+        """Sensors no running pump reaches through the pipes: that part of the building has no water.
+
+        Empty when the building has no pumps at all (it is fed straight from the mains).
+        """
+        if not self.pumps:
+            return set()
+        reached = set(self.running_pump_ids)
+        todo = list(reached)
+        while todo:
+            node = todo.pop()
+            for pipe in self._pipes.values():
+                if node in (pipe.start_sensor_id, pipe.end_sensor_id):
+                    other = pipe.end_sensor_id if pipe.start_sensor_id == node else pipe.start_sensor_id
+                    if other not in reached:
+                        reached.add(other)
+                        todo.append(other)
+        return set(self._sensors) - reached
 
     def fail_pump(self, sensor_id: str) -> str | None:
         """Break a pump. If it was running, the first working standby pump takes over; returns that pump's id."""

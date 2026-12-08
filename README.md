@@ -34,7 +34,9 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   (below 20%) and weak signal (below -85 dBm) on every tab, with a count on the *Sensors* tab.
   A *Pump failure* event (in random and auto events, about 1 in 25, or under *Configure*) breaks
   the running pump: the standby pump takes over and an alert fires; if no working pump is left
-  the building has no water (0 bar, no flow). Click a failed pump (✕) to repair it.
+  the building has no water (0 bar, no flow). With several pump sets (zones), any running pump can fail; a zone
+  whose pumps have all failed gets no water (its taps run dry) while the others carry on. Click a failed pump (✕) to
+  repair it.
 - **Controls**: click the building clock to set any time of day (flow history and the night-flow
   check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
   leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
@@ -73,7 +75,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   wing or to the left of the first (the building shifts right to make room). A new riser is fed from the existing pump
   header; tick *Own pumps* to give it a separate zone with its own header and duty/standby pair.
   *Add pump* places a header with a duty/standby pair (or, if a header exists, adds a standby pump to it); select a
-  pump to set it on standby. Dragging a sensor leaves the taps on its pipes where they are. *Snap* (on by default) lines dragged
+  pump to set it on standby (each pump set always runs exactly one pump). Dragging a sensor leaves the taps on its
+  pipes where they are, and a sensor can't be dropped on top of another. Floor and riser tools refuse a change that
+  would pass the building limits (200 sensors, 400 pipes, 800 taps, 4000 px drawing) and leave the draft as it was.
+  Save warns once if part of the building isn't piped to any pump. *Snap* (on by default) lines dragged
   sensors up with other sensors, else a 10 px grid, and moves taps in 5% steps; hold Alt to place freely. Quick adds: *+ Floor on top* /
   *− Top floor*; the sensor tool dropped on a pipe splits it (taps stay put), and on an empty
   spot pipes the new sensor to the nearest one; new sensors and taps are named after their

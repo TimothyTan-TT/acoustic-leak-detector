@@ -1,3 +1,5 @@
+import random
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,6 +12,7 @@ from leak_detector.domain.sensor_kind import SensorKind
 from leak_detector.domain.sensor_spec import SensorSpec
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.monitoring_service import MonitoringService
+from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
 from leak_detector.telemetry.clock_setting import ClockSetting
@@ -133,3 +136,32 @@ def test_takeover_and_repair_stay_in_the_same_set() -> None:
     assert not network.is_standby("PUMP-3")  # nothing else ran in its set
     network.repair_pump("PUMP-4")
     assert network.is_standby("PUMP-4")
+
+
+def test_loading_a_layout_leaves_one_running_pump_in_each_set() -> None:
+    layout = DemoBuildingFactory().create_layout()
+    sensors = [s.model_copy(update={"standby": s.kind is SensorKind.PUMP}) for s in layout.sensors]  # all on standby
+    network = PipeNetwork.from_layout(layout.model_copy(update={"sensors": sensors}))
+    assert [p.sensor_id for p in network.pumps if not network.is_standby(p.sensor_id)] == ["PUMP-1"]
+    sensors = [s.model_copy(update={"standby": False}) for s in layout.sensors]  # all running
+    network = PipeNetwork.from_layout(layout.model_copy(update={"sensors": sensors}))
+    assert [p.sensor_id for p in network.pumps if not network.is_standby(p.sensor_id)] == ["PUMP-1"]
+
+
+def test_a_zone_whose_pumps_all_fail_runs_dry_while_the_rest_has_water() -> None:
+    network = two_zone_network()
+    assert network.dry_sensor_ids() == set()
+    network.fail_pump("PUMP-3")
+    network.fail_pump("PUMP-4")
+    assert network.running_pump_ids == ["PUMP-1"]
+    dry = network.dry_sensor_ids()
+    assert {"L1-C", "HDR-C"} <= dry
+    assert "L1-A" not in dry
+
+
+def test_random_pump_failures_reach_every_zone() -> None:
+    network = two_zone_network()
+    planner = ScenarioPlanner(random.Random(3))
+    request = SimulationRequest(event_type=EventType.PUMP_FAILURE)
+    failed = {planner.plan(request, network).pump_id for _ in range(30)}
+    assert failed == {"PUMP-1", "PUMP-3"}

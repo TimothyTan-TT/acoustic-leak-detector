@@ -101,9 +101,9 @@ class ScenarioPlanner:
         types = [t for t in self.EVENT_WEIGHTS if t is not EventType.PUMP_FAILURE or pump_ok]
         return self._rng.choices(types, weights=[self.EVENT_WEIGHTS[t] for t in types])[0]
 
-    @staticmethod
-    def _pump_failure(request: SimulationRequest, network: PipeNetwork) -> ScenarioPlan:
-        pump_id = request.pump_id or network.duty_pump_id
+    def _pump_failure(self, request: SimulationRequest, network: PipeNetwork) -> ScenarioPlan:
+        running = network.running_pump_ids  # with several pump sets, any running pump can fail
+        pump_id = request.pump_id or (self._rng.choice(running) if running else None)
         if pump_id is None:
             raise ValueError("No pump is running in this building, so none can fail")
         if network.sensor(pump_id).kind.value != "pump":
