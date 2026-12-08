@@ -66,7 +66,7 @@ def test_history_is_bounded(service: MonitoringService) -> None:
 
 def test_replacing_the_layout_keeps_matching_statuses(service: MonitoringService) -> None:
     service.set_sensor_status("L1-W", SensorStatus.OFFLINE)
-    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=2))
+    layout = DemoBuildingFactory().create_layout(LayoutParameters(risers=1, pumps=1, floors=2))
     service.replace_layout(layout)
     assert service.layout().sensors == layout.sensors
     assert service.network.status("L1-W") is SensorStatus.OFFLINE

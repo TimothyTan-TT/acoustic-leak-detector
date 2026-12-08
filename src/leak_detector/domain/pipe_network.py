@@ -8,6 +8,7 @@ from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor import Sensor
+from leak_detector.domain.sensor_kind import SensorKind
 from leak_detector.domain.sensor_spec import SensorSpec
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap import Tap
@@ -44,23 +45,49 @@ class PipeNetwork:
                 raise ValueError(f"Tap {tap.tap_id} is on unknown pipe {tap.pipe_id}")
             self._taps[tap.tap_id] = tap
         self._tap_state: dict[str, TapState] = dict.fromkeys(self._taps, TapState.AUTO)
+        self._standby: set[str] = set()
 
     @classmethod
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
         taps = layout.taps if layout.taps is not None else DefaultTapPlacer().place(layout.sensors, layout.pipes)
-        return cls(
-            (Sensor(s.sensor_id, s.label, s.x, s.y) for s in layout.sensors),
+        network = cls(
+            (Sensor(s.sensor_id, s.label, s.x, s.y, s.kind) for s in layout.sensors),
             (
                 Pipe(p.pipe_id, p.label, p.start_sensor_id, p.end_sensor_id, p.length_m, p.material)
                 for p in layout.pipes
             ),
             (Tap(t.tap_id, t.label, t.pipe_id, t.position_fraction) for t in taps),
         )
+        network._standby = {s.sensor_id for s in layout.sensors if s.standby}
+        return network
+
+    @property
+    def pumps(self) -> list[Sensor]:
+        return [s for s in self._sensors.values() if s.kind is SensorKind.PUMP]
+
+    def is_standby(self, sensor_id: str) -> bool:
+        return sensor_id in self._standby
+
+    def set_duty_pump(self, sensor_id: str) -> None:
+        """Run this pump and put every other pump on standby (swapping a duty/standby pair)."""
+        if self.sensor(sensor_id).kind is not SensorKind.PUMP:
+            raise ValueError(f"{sensor_id} is not a pump")
+        self._standby = {p.sensor_id for p in self.pumps if p.sensor_id != sensor_id}
 
     def to_layout(self, name: str) -> BuildingLayout:
         return BuildingLayout(
             name=name,
-            sensors=[SensorSpec(sensor_id=s.sensor_id, label=s.label, x=s.x, y=s.y) for s in self.sensors],
+            sensors=[
+                SensorSpec(
+                    sensor_id=s.sensor_id,
+                    label=s.label,
+                    x=s.x,
+                    y=s.y,
+                    kind=s.kind,
+                    standby=s.sensor_id in self._standby,
+                )
+                for s in self.sensors
+            ],
             pipes=[
                 PipeSpec(
                     pipe_id=p.pipe_id,

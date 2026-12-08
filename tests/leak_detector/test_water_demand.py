@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.telemetry.demand_preset import DemandPreset
@@ -14,6 +15,8 @@ from leak_detector.telemetry.demand_profile import DemandProfile
 from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.tap_usage_simulator import TapUsageSimulator
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 @pytest.fixture
@@ -63,7 +66,7 @@ def test_manual_taps_override_the_profile() -> None:
 
 
 def test_feed_reports_each_tap_and_hourly_expectation() -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     now = datetime(2026, 1, 1, tzinfo=UTC)
     simulator = TelemetrySimulator(random.Random(2), lambda: now)
     simulator.snapshot(network, [])

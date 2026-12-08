@@ -4,11 +4,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.service.active_leak import ActiveLeak
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_check import NightFlowCheck
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 def _sample(minute_of_day: int, supply: float) -> FlowSample:
@@ -52,7 +55,7 @@ class FakeClock:
 
 @pytest.mark.parametrize(("leak_flow", "expected"), [(None, "clear"), (3.0, "leak_suspected")])
 def test_simulated_night_matches_leaks(leak_flow: float | None, expected: str) -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     clock = FakeClock()
     simulator = TelemetrySimulator(random.Random(5), clock)
     leaks = []

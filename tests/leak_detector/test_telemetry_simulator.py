@@ -4,11 +4,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.service.active_leak import ActiveLeak
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 class FakeClock:
@@ -21,7 +24,7 @@ class FakeClock:
 
 @pytest.fixture
 def network() -> PipeNetwork:
-    return DemoBuildingFactory().create()
+    return DemoBuildingFactory().create(SINGLE_RISER)
 
 
 def _leak(network: PipeNetwork, flow: float = 15.0) -> ActiveLeak:

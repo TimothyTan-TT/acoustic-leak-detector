@@ -6,11 +6,14 @@ from fastapi.testclient import TestClient
 
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 class _Clock:
@@ -38,16 +41,16 @@ def test_clock_can_be_set_and_history_follows(client: TestClient) -> None:
 def test_jumping_past_the_night_window_with_a_leak_flags_it() -> None:
     sim = TelemetrySimulator(random.Random(1), clock=_Clock())
     sim.set_time(5 * 60, leak_flow=6.0)
-    report = sim.snapshot(DemoBuildingFactory().create(), []).night_flow
+    report = sim.snapshot(DemoBuildingFactory().create(SINGLE_RISER), []).night_flow
     assert report.state == "leak_suspected"
     sim.set_time(5 * 60)
-    assert sim.snapshot(DemoBuildingFactory().create(), []).night_flow.state == "clear"
+    assert sim.snapshot(DemoBuildingFactory().create(SINGLE_RISER), []).night_flow.state == "clear"
 
 
 def test_reset_totals_zeroes_losses_but_keeps_leaks_and_their_age() -> None:
     clock = _Clock()
     ledger = LeakLedger(clock)
-    pipe_id = DemoBuildingFactory().create().pipes[0].pipe_id
+    pipe_id = DemoBuildingFactory().create(SINGLE_RISER).pipes[0].pipe_id
     ledger.add("a", PipeLocation(pipe_id=pipe_id, offset_m=1.0), 0.5, None)
     clock.now += timedelta(seconds=10)
     ledger.repair("a")

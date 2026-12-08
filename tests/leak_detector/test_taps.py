@@ -7,12 +7,15 @@ from pydantic import ValidationError
 
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.tap_spec import TapSpec
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 @pytest.fixture
@@ -21,13 +24,13 @@ def client(service: MonitoringService) -> TestClient:
 
 
 def _layout_without_taps() -> dict[str, object]:
-    layout = DemoBuildingFactory().create_layout().model_dump()
+    layout = DemoBuildingFactory().create_layout(SINGLE_RISER).model_dump()
     del layout["taps"]
     return layout
 
 
 def test_generated_building_has_two_taps_per_branch() -> None:
-    layout = DemoBuildingFactory().create_layout()
+    layout = DemoBuildingFactory().create_layout(SINGLE_RISER)
     assert layout.taps is not None
     assert len(layout.taps) == 4 * 3 * 2  # four floors, three branch pipes, two taps each
     assert all("RISER" not in t.pipe_id for t in layout.taps)
@@ -55,7 +58,7 @@ def test_tap_validation() -> None:
 
 
 def test_tap_state_survives_edit_and_unknown_tap_is_rejected() -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     tap_id = network.taps[0].tap_id
     network.set_tap_state(tap_id, TapState.ON)
     edited = PipeNetwork.from_layout(network.to_layout("x"))
@@ -66,7 +69,7 @@ def test_tap_state_survives_edit_and_unknown_tap_is_rejected() -> None:
 
 
 def test_manual_taps_drive_metered_flow() -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     for tap in network.taps:
         network.set_tap_state(tap.tap_id, TapState.OFF)
     network.set_tap_state(network.taps[0].tap_id, TapState.ON)
