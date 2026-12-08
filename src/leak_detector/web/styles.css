@@ -60,8 +60,12 @@ svg#network { width: 100%; height: auto; display: block; }
 .bulb.steady-yellow { fill: var(--yellow); filter: drop-shadow(0 0 6px rgba(227, 179, 65, 0.8)); }
 @keyframes blink-red { 0%, 100% { opacity: 1; filter: drop-shadow(0 0 10px var(--red)); } 50% { opacity: 0.25; filter: none; } }
 @keyframes blink-yellow { 0%, 100% { opacity: 1; filter: drop-shadow(0 0 10px var(--yellow)); } 50% { opacity: 0.25; filter: none; } }
-.marker-estimate { fill: var(--red); stroke: var(--text); stroke-width: 1.5; }
-.marker-estimate.calm { fill: var(--accent); }
+.marker-estimate { pointer-events: none; }
+.marker-estimate polygon { fill: none; stroke: var(--yellow); stroke-width: 2; stroke-dasharray: 4 2; }
+.marker-estimate text { fill: var(--yellow); font-size: 10px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.marker-estimate.calm polygon { stroke: var(--accent); }
+.marker-estimate.calm text { fill: var(--accent); }
+.legend .diamond { width: 9px; height: 9px; border: 2px dashed var(--yellow); transform: rotate(45deg); }
 .marker-truth { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 3 3; }
 
 /* Controls */

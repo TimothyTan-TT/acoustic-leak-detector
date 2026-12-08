@@ -481,16 +481,12 @@ function draw() {
     }
     if (estimate && pointOn(estimate)) {
       const p = pointOn(estimate);
-      const size = 7;
-      const diamond = svg(
-        "polygon",
-        {
-          points: `${p.x},${p.y - size} ${p.x + size},${p.y} ${p.x},${p.y + size} ${p.x - size},${p.y}`,
-          class: `marker-estimate${calm ? " calm" : ""}`,
-        },
-        markerLayer,
-      );
-      svg("title", {}, diamond).textContent = "Estimated source position (cross-correlation)";
+      const size = 11; // an outline larger than the leak dot, so the dot inside stays visible
+      const g = svg("g", { class: `marker-estimate${calm ? " calm" : ""}` }, markerLayer);
+      svg("polygon", { points: `${p.x},${p.y - size} ${p.x + size},${p.y} ${p.x},${p.y + size} ${p.x - size},${p.y}` }, g);
+      svg("text", { x: p.x, y: p.y - size - 4, "text-anchor": "middle" }, g).textContent = "AI estimate";
+      svg("title", {}, g).textContent =
+        "Where the AI thinks the sound came from (cross-correlation between the two sensors). This is not a repair.";
     }
   }
 
@@ -681,6 +677,7 @@ async function loadLeaks() {
     return;
   }
   const l = state.leaks;
+  clearRepairedAlert(l.active);
   $("#k-active").textContent = String(l.active.length);
   $("#k-flow").textContent = `${l.leak_flow_lpm.toFixed(1)}`;
   $("#k-lost").textContent = `${Math.round(l.water_lost_l).toLocaleString()} L`;
@@ -690,6 +687,22 @@ async function loadLeaks() {
     state.leakCount = signature;
     draw();
   }
+}
+
+// Once the leak behind the last event is repaired, stop blinking its sensors and drop its position markers,
+// so the pipe no longer looks like it is still leaking.
+function clearRepairedAlert(active) {
+  const markers = state.markers;
+  if (state.busy || !markers?.eventId) return;
+  if (active.some((leak) => leak.leak_id === markers.eventId)) {
+    markers.leakSeen = true; // a real leak (missed or not by the AI); false alarms never get here
+    return;
+  }
+  if (!markers.leakSeen) return;
+  state.alert = null;
+  state.markers = null;
+  state.activePipeIds = new Set();
+  state.leakCount = -1; // force a redraw
 }
 
 async function repairLeak(id) {
@@ -825,7 +838,12 @@ async function runEvent(request) {
       // Stage 2: AI verdict. Leaks keep blinking; false alarms and faults calm down.
       const verdict = verdictOf(outcome);
       state.alert.phase = verdict.kind === "leak" ? "leak" : "calm";
-      state.markers = { truth: outcome.scenario.location, estimate: analysis.estimated_location, calm: verdict.kind !== "leak" };
+      state.markers = {
+        truth: outcome.scenario.location,
+        estimate: analysis.estimated_location,
+        calm: verdict.kind !== "leak",
+        eventId: outcome.event_id, // the active leak's id, so its markers go when it is repaired
+      };
       setNetwork(await api("/api/network")); // pick up sensors flagged as faulty
       renderReport(outcome);
       loadSummary(outcome);
