@@ -29,6 +29,8 @@
           <li><span class="dot fault"></span>Sensor fault</li>
           <li><span class="dot leak"></span>Active leak</li>
           <li><span class="dash"></span>Coverage gap</li>
+          <li><span class="mat-swatch copper"></span>Copper</li>
+          <li><span class="mat-swatch upvc"></span>uPVC</li>
           <li><span class="water-swatch"></span>Water flow</li>
           <li><label class="toggle"><input type="checkbox" id="heatmap-toggle"> Leak history heatmap</label></li>
         </ul>
@@ -41,7 +43,7 @@
       <div class="live-col">
         <section class="card">
           <div class="card-head">
-            <h2>Water flow: supply vs metered use</h2>
+            <h2>Water flow: supply vs metered use <span class="clock" id="building-clock" title="Building clock (1 s = 1 building minute)"></span></h2>
             <ul class="legend">
               <li><span class="swatch supply"></span>Supply inflow</li>
               <li><span class="swatch metered"></span>Metered use (smart meters)</li>
@@ -50,6 +52,7 @@
           </div>
           <svg id="flow-chart" viewBox="0 0 560 220" role="img" aria-label="Supply and metered water flow over the last three building hours"></svg>
           <p class="hint" id="flow-note"></p>
+          <div class="night-flow" id="night-flow"></div>
         </section>
 
       <section class="card">
@@ -110,6 +113,8 @@
             <label>West branch (m)<input type="number" name="west_branch_m" min="1" step="0.5" value="15"></label>
             <label>East inner (m)<input type="number" name="east_inner_m" min="1" step="0.5" value="18"></label>
             <label>East outer (m)<input type="number" name="east_outer_m" min="1" step="0.5" value="22"></label>
+            <label>Riser material<select name="riser_material"><option value="copper">Copper</option><option value="upvc">uPVC</option></select></label>
+            <label>Branch material<select name="branch_material"><option value="upvc">uPVC</option><option value="copper">Copper</option></select></label>
             <button type="submit">Generate (replaces the saved building)</button>
           </form>
         </details>
@@ -143,8 +148,9 @@
         <form id="conditions" class="form conditions" onsubmit="return false">
           <label>Pipe material
             <select name="material">
-              <option value="copper">Copper</option>
-              <option value="upvc">uPVC plastic (sound fades ~3× faster)</option>
+              <option value="">As built (each pipe's own material)</option>
+              <option value="copper">Copper everywhere</option>
+              <option value="upvc">uPVC everywhere (sound fades ~3× faster)</option>
             </select>
           </label>
           <fieldset>

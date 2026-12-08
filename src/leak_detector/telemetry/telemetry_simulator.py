@@ -10,6 +10,7 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.service.active_leak import ActiveLeak
 from leak_detector.telemetry.flow_sample import FlowSample
+from leak_detector.telemetry.night_flow_check import NightFlowCheck
 from leak_detector.telemetry.sensor_reading import SensorHealth, SensorReading
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
@@ -36,6 +37,10 @@ class TelemetrySimulator:
     LOW_BATTERY_PCT = 20.0
     WEAK_SIGNAL_DBM = -85.0
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
+    MINUTES_PER_DAY = 24 * 60
+    CLOCK_NOW_AT_START = 60  # the demo opens at 01:00 so the 2 to 4 AM night-flow check comes round quickly
+    # Typical metered demand (L/min) by hour: near zero overnight, peaks morning and evening.
+    DEMAND_BY_HOUR = (0.2,) * 5 + (4.0,) + (22.0,) * 3 + (10.0,) * 8 + (14.0,) + (20.0,) * 4 + (6.0,) * 2
 
     def __init__(self, rng: random.Random, clock: Callable[[], datetime] | None = None) -> None:
         self._rng = rng
@@ -44,7 +49,8 @@ class TelemetrySimulator:
         self._flow: deque[FlowSample] = deque(maxlen=self.HISTORY_MINUTES)
         self._minute = 0
         self._started = self._clock()
-        self._demand = 12.0
+        self._demand = 6.0
+        self._night = NightFlowCheck()
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
@@ -65,7 +71,11 @@ class TelemetrySimulator:
             for sensor in network.sensors
         ]
         return TelemetryView(
-            readings=readings, flow=list(self._flow), demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND
+            readings=readings,
+            flow=list(self._flow),
+            demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND,
+            clock_minute_of_day=self._flow[-1].minute_of_day,
+            night_flow=self._night.report(),
         )
 
     @staticmethod
@@ -77,15 +87,26 @@ class TelemetrySimulator:
         for _ in range(self.HISTORY_MINUTES):
             self._step_flow(0.0)
 
+    def minute_of_day(self, minute: int) -> int:
+        return (self.CLOCK_NOW_AT_START - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
+
     def _step_flow(self, leak_flow: float) -> None:
-        # Demand wanders like a building's taps: a slow random walk plus short bursts.
-        self._demand += self._rng.gauss(0, 2.5) + (12.0 - self._demand) * 0.1
+        # Demand wanders like a building's taps: a random walk towards the usual level for the hour, plus bursts.
+        minute_of_day = self.minute_of_day(self._minute)
+        target = self.DEMAND_BY_HOUR[minute_of_day // 60]
+        self._demand += self._rng.gauss(0, 0.6 + 0.12 * target) + (target - self._demand) * 0.25
         self._demand = min(max(self._demand, 0.0), 35.0)
-        burst = self._rng.choice((0.0, 0.0, 0.0, self._rng.uniform(4, 14)))
+        night = target < 1.0
+        burst = self._rng.uniform(3, 8) if self._rng.random() < (0.04 if night else 0.25) else 0.0
         metered = round(min(self._demand + burst, 40.0), 1)
-        self._flow.append(
-            FlowSample(minute=self._minute, supply_lpm=round(metered + leak_flow, 1), metered_lpm=metered)
+        sample = FlowSample(
+            minute=self._minute,
+            minute_of_day=minute_of_day,
+            supply_lpm=round(metered + leak_flow, 1),
+            metered_lpm=metered,
         )
+        self._flow.append(sample)
+        self._night.observe(sample)
         self._minute += 1
 
     def _leak_boosts(self, network: PipeNetwork, leaks: list[ActiveLeak]) -> dict[str, float]:

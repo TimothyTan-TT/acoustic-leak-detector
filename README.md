@@ -22,6 +22,14 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   supply vs metered flow over the last three building hours (the gap is water lost),
   per-sensor leak-band level and leak probability, and sensor health (battery, signal,
   last heard, faults). The feed is made up by `TelemetrySimulator`; there is no hardware.
+- **Night-flow check**: the feed runs a building clock (opens at 01:00; 1 s = 1 building
+  minute) with near-zero demand overnight. Between 2 and 4 AM, if supply flow never drops
+  below 0.4 L/min, the check reports a probable leak, the same minimum-night-flow idea
+  utilities use on district meters.
+- **Pipe materials**: each pipe is copper or uPVC (layout field `material`, default copper;
+  the generated block uses copper risers and uPVC branches). The map colours pipes by
+  material, the editor sets it per pipe, and simulations use the pipe's own material
+  unless you override it under *Pipe material*.
 - **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
   height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to

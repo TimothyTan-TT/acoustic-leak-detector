@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+from leak_detector.domain.pipe_material import PipeMaterial
+
 
 class LayoutParameters(BaseModel):
     """Inputs for generating a riser-and-branches building. Defaults are demo guesses."""
@@ -11,3 +13,5 @@ class LayoutParameters(BaseModel):
     west_branch_m: float = Field(default=15.0, ge=1, le=200)
     east_inner_m: float = Field(default=18.0, ge=1, le=200)
     east_outer_m: float = Field(default=22.0, ge=1, le=200)
+    riser_material: PipeMaterial = PipeMaterial.COPPER
+    branch_material: PipeMaterial = PipeMaterial.UPVC

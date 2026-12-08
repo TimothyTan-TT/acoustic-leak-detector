@@ -49,7 +49,7 @@ class ScenarioPlanner:
             intensity=intensity,
             faulty_sensor_id=faulty_sensor_id,
             fault_kind=fault_kind,
-            material=request.material,
+            material=request.material or network.pipe(location.pipe_id).material,
             background=tuple(dict.fromkeys(request.background)),
         )
 

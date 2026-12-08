@@ -26,6 +26,7 @@ const state = {
   telemetry: null,
 };
 
+const MATERIAL_NAMES = { copper: "copper", upvc: "uPVC" };
 const IDLE_FLOW_LPM = 0.3; // normal consumption trickle so the pipes look alive
 const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -225,13 +226,14 @@ function draw() {
     const b = state.sensors.get(pipe.end_sensor_id);
     const selected = state.selected?.kind === "pipe" && state.selected.id === pipe.pipe_id;
     const active = state.editing ? (selected ? " selected" : "") : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
-    svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe${active}` }, pipesLayer);
+    svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe mat-${pipe.material ?? "copper"}${active}` }, pipesLayer);
     if (!state.editing && pipe.covered === false) {
       const gap = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "gap" }, pipesLayer);
       svg("title", {}, gap).textContent = "Coverage gap: no two working sensors bracket this pipe";
     }
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
-    svg("title", {}, hit).textContent = `${pipe.label} · ${pipe.length_m} m (${pipe.pipe_id}). Click to simulate an event here.`;
+    svg("title", {}, hit).textContent =
+      `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). Click to simulate an event here.`;
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
       if (state.editing) onEditPipeClick(pipe);
@@ -474,7 +476,7 @@ async function repairLeak(id) {
 
 function conditions() {
   const form = new FormData($("#conditions"));
-  return { material: form.get("material") || "copper", background: form.getAll("background") };
+  return { material: form.get("material") || null, background: form.getAll("background") };
 }
 
 function appendWaveforms(container, outcome) {
@@ -682,7 +684,7 @@ async function loadModelInfo() {
 const PX_PER_M = 20; // guess for a new pipe's default length from its drawn length
 
 const TOOL_HINTS = {
-  move: "Drag sensors to move them. Click a sensor or pipe to rename it or set the pipe's length.",
+  move: "Drag sensors to move them. Click a sensor or pipe to rename it or set the pipe's length and material.",
   sensor: "Click an empty spot to add a sensor there.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
   delete: "Click a sensor (and its pipes) or a pipe to remove it.",
@@ -801,7 +803,7 @@ function onEditSensorClick(sensor) {
         const a = state.sensors.get(start);
         const length = Math.max(1, Math.round((Math.hypot(a.x - sensor.x, a.y - sensor.y) / PX_PER_M) * 2) / 2);
         const pipeId = nextId("PIPE-", new Set(d.pipes.map((p) => p.pipe_id)));
-        d.pipes.push({ pipe_id: pipeId, label: `Pipe ${start} to ${id}`, start_sensor_id: start, end_sensor_id: id, length_m: length });
+        d.pipes.push({ pipe_id: pipeId, label: `Pipe ${start} to ${id}`, start_sensor_id: start, end_sensor_id: id, length_m: length, material: "copper" });
         state.selected = { kind: "pipe", id: pipeId };
         setEditorError("");
       }
@@ -850,6 +852,9 @@ function renderSelection() {
   }
   const lengthField = sel.kind === "pipe"
     ? `<label>Length (m)<input type="number" id="sel-length" min="0.5" max="500" step="0.5" value="${item.length_m}"></label>
+       <label>Material<select id="sel-material">${Object.entries(MATERIAL_NAMES)
+         .map(([v, n]) => `<option value="${v}"${(item.material ?? "copper") === v ? " selected" : ""}>${n === "uPVC" ? "uPVC plastic" : "Copper"}</option>`)
+         .join("")}</select></label>
        <p class="muted">Joins ${esc(item.start_sensor_id)} and ${esc(item.end_sensor_id)}. Length drives the acoustics; the drawing is only a schematic.</p>`
     : `<p class="muted">Position ${Math.round(item.x)}, ${Math.round(item.y)} on the drawing.</p>`;
   box.innerHTML = `<p><strong>${sel.kind === "pipe" ? "Pipe" : "Sensor"} ${esc(sel.id)}</strong></p>
@@ -860,6 +865,10 @@ function renderSelection() {
   $("#sel-length")?.addEventListener("input", (e) => {
     const value = Number(e.target.value);
     if (value > 0) item.length_m = value;
+  });
+  $("#sel-material")?.addEventListener("change", (e) => {
+    item.material = e.target.value;
+    showDraft();
   });
 }
 
@@ -892,7 +901,7 @@ async function saveDraft() {
 async function generateLayout(event) {
   event.preventDefault();
   const form = new FormData(event.target);
-  const body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, Number(v)]));
+  const body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, k.endsWith("material") ? v : Number(v)]));
   try {
     state.draft = structuredClone(await api("/api/layout/generate", { method: "POST", body: JSON.stringify(body) }));
     $("#layout-name").value = state.draft.name;
@@ -1019,12 +1028,18 @@ function renderFlowChart(telemetry) {
     svg("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end", class: "chart-axis" }, root).textContent = v;
   }
   svg("text", { x: left + 4, y: top + 10, class: "chart-axis" }, root).textContent = "L/min";
-  const last = samples[samples.length - 1].minute;
+  const nightStart = 120, nightEnd = 240;
   for (let i = 0; i < samples.length; i++) {
-    const ago = last - samples[i].minute;
-    if (ago % 30 === 0) {
-      svg("text", { x: x(i), y: H - 8, "text-anchor": "middle", class: "chart-axis" }, root).textContent =
-        ago === 0 ? "now" : `-${ago / 60 >= 1 && ago % 60 === 0 ? `${ago / 60} h` : `${ago} min`}`;
+    const m = samples[i].minute_of_day;
+    if (m === nightStart || (i === 0 && m > nightStart && m < nightEnd)) {
+      let j = i;
+      while (j < samples.length - 1 && samples[j + 1].minute_of_day < nightEnd && samples[j + 1].minute_of_day >= nightStart) j++;
+      const band = svg("rect", { x: x(i), y: top, width: Math.max(x(j) - x(i), 1), height: H - top - bottom, class: "chart-night" }, root);
+      svg("title", {}, band).textContent = "Night-flow check window, 2 to 4 AM";
+      svg("text", { x: x(i) + 4, y: top + 22, class: "chart-axis night-label" }, root).textContent = "2–4 AM check";
+    }
+    if (m % 60 === 0) {
+      svg("text", { x: x(i), y: H - 8, "text-anchor": "middle", class: "chart-axis" }, root).textContent = clockText(m);
     }
   }
   const upper = samples.map((s, i) => `${x(i).toFixed(1)},${y(s.supply_lpm).toFixed(1)}`);
@@ -1034,10 +1049,30 @@ function renderFlowChart(telemetry) {
   svg("polyline", { points: upper.join(" "), class: "chart-supply" }, root);
   const now = samples[samples.length - 1];
   const gap = now.supply_lpm - now.metered_lpm;
+  $("#building-clock").textContent = clockText(telemetry.clock_minute_of_day);
+  renderNightFlow(telemetry.night_flow);
   $("#flow-note").textContent =
     `Last three building hours (1 s = ${telemetry.demo_minutes_per_second} building minute). Now: ${now.supply_lpm.toFixed(1)} L/min in, ` +
     `${now.metered_lpm.toFixed(1)} L/min metered` +
     (gap > 0.05 ? `, ${gap.toFixed(1)} L/min unaccounted for.` : ", balanced.");
+}
+
+function clockText(minuteOfDay) {
+  const h = Math.floor(minuteOfDay / 60), m = minuteOfDay % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const NIGHT_FLOW_TITLES = {
+  waiting: "Night-flow check: waiting",
+  in_progress: "Night-flow check: running",
+  clear: "Night-flow check: clear",
+  leak_suspected: "Night-flow check: probable leak",
+};
+
+function renderNightFlow(report) {
+  const box = $("#night-flow");
+  box.className = `night-flow ${report.state}`;
+  box.innerHTML = `<strong>${NIGHT_FLOW_TITLES[report.state]}</strong> <span class="muted small">(${esc(report.window)}, flags flow that never drops below ${report.threshold_lpm} L/min)</span><br>${esc(report.message)}`;
 }
 
 function feedState(r) {

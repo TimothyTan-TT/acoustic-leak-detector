@@ -5,6 +5,7 @@ from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.building.layout_store import LayoutStore
 from leak_detector.domain.building_layout import BuildingLayout
+from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor_spec import SensorSpec
@@ -24,6 +25,16 @@ def test_generator_follows_parameters() -> None:
     assert len(layout.pipes) == 2 * 4
     riser = next(p for p in layout.pipes if p.pipe_id == "P-RISER-2")
     assert riser.length_m == 4.0
+
+
+def test_generator_sets_materials_and_old_layouts_default_to_copper() -> None:
+    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=1, branch_material=PipeMaterial.COPPER))
+    assert {p.material for p in layout.pipes} == {PipeMaterial.COPPER}
+    default = DemoBuildingFactory().create_layout()
+    assert {p.pipe_id: p.material for p in default.pipes}["P-RISER-1"] is PipeMaterial.COPPER
+    assert {p.pipe_id: p.material for p in default.pipes}["P-L1-E2"] is PipeMaterial.UPVC
+    saved_before_materials = {"pipe_id": "P", "label": "P", "start_sensor_id": "A", "end_sensor_id": "B", "length_m": 5}
+    assert PipeSpec.model_validate(saved_before_materials).material is PipeMaterial.COPPER
 
 
 def test_layout_round_trips_through_network() -> None:
