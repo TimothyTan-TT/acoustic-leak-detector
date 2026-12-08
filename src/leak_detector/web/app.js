@@ -194,37 +194,38 @@ function drawBuilding(bandLayer, labelLayer) {
   state.supplyLine = { a: { x: supplyX, y: source.y }, b: { x: source.x - 16, y: source.y } };
 }
 
-function buildTaps() {
-  const previous = new Map(state.taps.map((t) => [t.key, t]));
-  state.taps = [];
-  if (state.editing) return;
-  const { tree } = flowTree();
-  for (const pipe of state.network.pipes) {
-    const t = tree.get(pipe.pipe_id);
-    const a = state.sensors.get(t.from), b = state.sensors.get(t.to);
-    if (isVertical(a, b)) continue;
-    for (const f of TAP_FRACTIONS) {
-      const key = `${pipe.pipe_id}@${f.toFixed(2)}`;
-      const from = pipe.start_sensor_id === t.from;
-      state.taps.push({
-        key,
-        pipe_id: pipe.pipe_id,
-        offset_m: (from ? f : 1 - f) * pipe.length_m,
-        x: a.x + (b.x - a.x) * f,
-        y: a.y + (b.y - a.y) * f,
-        open: previous.get(key)?.open ?? false,
-        lpm: TAP_LPM,
-        el: null,
-      });
-    }
-  }
+// Taps come from the building layout (state.network.taps, or the editor's draft). Each one is on
+// auto (the live feed opens it to match metered use) or turned on/off by the operator.
+function tapPoint(tap) {
+  const pipe = state.pipes.get(tap.pipe_id);
+  if (!pipe) return null;
+  const a = state.sensors.get(pipe.start_sensor_id), b = state.sensors.get(pipe.end_sensor_id);
+  const f = tap.position_fraction;
+  const vertical = isVertical(a, b);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dx: vertical ? TAP_STUB : 0, dy: vertical ? 0 : TAP_STUB };
 }
 
-// Open or close taps so their total roughly matches the metered use the live feed reports.
-function updateTaps(meteredLpm) {
+function buildTaps() {
+  const previous = new Map(state.taps.map((t) => [t.tap_id, t]));
+  const source = state.editing ? state.draft?.taps ?? [] : state.network.taps ?? [];
+  state.taps = source.map((t) => {
+    const state_ = t.state ?? "auto";
+    const was = previous.get(t.tap_id);
+    const open = state_ === "on" ? true : state_ === "off" ? false : (was?.open ?? false);
+    return { ...t, state: state_, open, lpm: was?.lpm ?? 0, el: null, title: null };
+  });
+}
+
+// Auto taps open or close so that, with the taps the operator turned on, the total matches metered use.
+function updateTaps(meteredLpm, tapLpm) {
   if (!state.taps.length) return;
-  const want = Math.min(Math.round(meteredLpm / TAP_LPM + 0.3), state.taps.length);
-  const open = state.taps.filter((t) => t.open), shut = state.taps.filter((t) => !t.open);
+  const manualOn = state.taps.filter((t) => t.state === "on");
+  for (const t of manualOn) Object.assign(t, { open: true, lpm: tapLpm });
+  for (const t of state.taps.filter((x) => x.state === "off")) Object.assign(t, { open: false, lpm: 0 });
+  const auto = state.taps.filter((t) => t.state === "auto");
+  const autoLpm = Math.max(meteredLpm - manualOn.length * tapLpm, 0);
+  const want = Math.min(Math.round(autoLpm / TAP_LPM + 0.3), auto.length);
+  const open = auto.filter((t) => t.open), shut = auto.filter((t) => !t.open);
   while (open.length > want) open.splice(Math.floor(Math.random() * open.length), 1)[0].open = false;
   while (open.length < want && shut.length) {
     const tap = shut.splice(Math.floor(Math.random() * shut.length), 1)[0];
@@ -236,16 +237,63 @@ function updateTaps(meteredLpm) {
     open[Math.floor(Math.random() * open.length)].open = false;
     shut[Math.floor(Math.random() * shut.length)].open = true;
   }
-  const share = open.length ? meteredLpm / Math.max(state.taps.filter((t) => t.open).length, 1) : 0;
-  for (const tap of state.taps) tap.lpm = tap.open ? share : 0;
+  const openAuto = auto.filter((t) => t.open);
+  for (const tap of auto) tap.lpm = tap.open ? autoLpm / Math.max(openAuto.length, 1) : 0;
 }
 
 function drawTaps(layer) {
   for (const tap of state.taps) {
-    svg("line", { x1: tap.x, y1: tap.y, x2: tap.x, y2: tap.y + TAP_STUB, class: "tap-stub" }, layer);
-    tap.el = svg("circle", { cx: tap.x, cy: tap.y + TAP_STUB + 4, r: 5, class: `tap${tap.open ? " open" : ""}` }, layer);
+    const p = tapPoint(tap);
+    if (!p) continue;
+    svg("line", { x1: p.x, y1: p.y, x2: p.x + p.dx, y2: p.y + p.dy, class: "tap-stub" }, layer);
+    const cx = p.x + p.dx + (p.dx ? 4 : 0), cy = p.y + p.dy + (p.dy ? 4 : 0);
+    tap.el = svg("circle", { cx, cy, r: 5.5, class: tapClass(tap) }, layer);
     tap.title = svg("title", {}, tap.el);
+    tap.title.textContent = tapTitle(tap);
+    tap.el.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (state.editing) onEditTapClick(tap);
+      else toggleTap(tap);
+    });
+    tap.el.addEventListener("pointerdown", (event) => startTapDrag(event, tap));
   }
+}
+
+function tapClass(tap) {
+  if (state.editing) {
+    const selected = state.selected?.kind === "tap" && state.selected.id === tap.tap_id;
+    return `tap edit${selected ? " selected" : ""}`;
+  }
+  return `tap${tap.open ? " open" : ""}${tap.state !== "auto" ? " manual" : ""}`;
+}
+
+function tapTitle(tap) {
+  if (state.editing) return `${tap.label} (${tap.tap_id})`;
+  const how = tap.state === "auto" ? "automatic" : "set by you";
+  const flow = tap.open ? `in use · ${tap.lpm.toFixed(1)} L/min` : "off";
+  return `${tap.label}: ${flow} (${how}). Click to turn ${tap.open ? "off" : "on"}.`;
+}
+
+async function toggleTap(tap) {
+  await setTapState(tap.tap_id, tap.open ? "off" : "on");
+}
+
+async function setTapState(tapId, value) {
+  try {
+    setNetwork(await api(`/api/taps/${encodeURIComponent(tapId)}/state`, { method: "PUT", body: JSON.stringify({ state: value }) }));
+  } catch (error) {
+    alertInPanel(`Could not change the tap: ${error.message}`);
+  }
+}
+
+async function resetTaps() {
+  for (const tap of state.taps.filter((t) => t.state !== "auto")) await setTapState(tap.tap_id, "auto");
+}
+
+function updateTapControls() {
+  const manual = state.editing ? 0 : state.taps.filter((t) => t.state !== "auto").length;
+  $("#btn-taps-auto").hidden = manual === 0;
+  $("#btn-taps-auto").textContent = `Taps back to automatic (${manual})`;
 }
 
 function drawWater(layer, labelLayer) {
@@ -309,8 +357,8 @@ function refreshFlows() {
   }
   for (const tap of state.taps) {
     if (!tap.el) continue;
-    tap.el.setAttribute("class", `tap${tap.open ? " open" : ""}`);
-    tap.title.textContent = tap.open ? `Tap in use · ${tap.lpm.toFixed(1)} L/min` : "Tap off";
+    tap.el.setAttribute("class", tapClass(tap));
+    tap.title.textContent = tapTitle(tap);
   }
 }
 
@@ -411,7 +459,7 @@ function draw() {
       `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). Click to simulate an event here.`;
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (state.editing) onEditPipeClick(pipe);
+      if (state.editing) onEditPipeClick(pipe, event);
       else runAtPipe(pipe, event);
     });
   }
@@ -419,6 +467,7 @@ function draw() {
   drawHeatmap(waterLayer, labelLayer);
   buildTaps();
   drawTaps(tapLayer);
+  updateTapControls();
   drawWater(waterLayer, labelLayer);
 
   if (state.leaks && !state.editing) {
@@ -861,10 +910,11 @@ async function loadModelInfo() {
 const PX_PER_M = 20; // guess for a new pipe's default length from its drawn length
 
 const TOOL_HINTS = {
-  move: "Drag sensors to move them. Click a sensor or pipe to rename it or set the pipe's length and material.",
+  move: "Drag sensors and taps to move them. Click a sensor, pipe or tap to rename it or set the pipe's length and material.",
   sensor: "Click an empty spot to add a sensor there.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
-  delete: "Click a sensor (and its pipes) or a pipe to remove it.",
+  tap: "Click a pipe to add a tap there. Drag a tap along its pipe to move it.",
+  delete: "Click a sensor (and its pipes), a pipe (and its taps) or a tap to remove it.",
 };
 
 function editBulbClass(sensor) {
@@ -879,7 +929,7 @@ function showDraft() {
   state.pipes = new Map(d.pipes.map((p) => [p.pipe_id, p]));
   draw();
   renderSelection();
-  $("#draft-stats").textContent = `${d.sensors.length} sensors · ${d.pipes.length} pipes`;
+  $("#draft-stats").textContent = `${d.sensors.length} sensors · ${d.pipes.length} pipes · ${d.taps.length} taps`;
 }
 
 async function openEditor() {
@@ -888,6 +938,7 @@ async function openEditor() {
   try {
     const layout = await api("/api/layout");
     state.draft = structuredClone(layout);
+    state.draft.taps ??= [];
   } catch (error) {
     alertInPanel(`Could not load the building: ${error.message}`);
     return;
@@ -967,6 +1018,7 @@ function onEditSensorClick(sensor) {
   if (state.tool === "delete") {
     d.sensors = d.sensors.filter((s) => s.sensor_id !== id);
     d.pipes = d.pipes.filter((p) => p.start_sensor_id !== id && p.end_sensor_id !== id);
+    dropOrphanTaps();
     state.selected = null;
   } else if (state.tool === "pipe") {
     if (!state.pipeStart || state.pipeStart === id) {
@@ -992,14 +1044,52 @@ function onEditSensorClick(sensor) {
   showDraft();
 }
 
-function onEditPipeClick(pipe) {
+function dropOrphanTaps() {
+  const pipes = new Set(state.draft.pipes.map((p) => p.pipe_id));
+  state.draft.taps = state.draft.taps.filter((t) => pipes.has(t.pipe_id));
+}
+
+// Fraction along a pipe (0 at its start sensor) nearest to a point on the drawing.
+function fractionAlong(pipe, point) {
+  const a = state.sensors.get(pipe.start_sensor_id), b = state.sensors.get(pipe.end_sensor_id);
+  const vx = b.x - a.x, vy = b.y - a.y;
+  const t = ((point.x - a.x) * vx + (point.y - a.y) * vy) / Math.max(vx * vx + vy * vy, 1);
+  return Math.round(Math.min(Math.max(t, 0.02), 0.98) * 1000) / 1000;
+}
+
+function onEditPipeClick(pipe, event) {
   if (state.tool === "delete") {
     state.draft.pipes = state.draft.pipes.filter((p) => p.pipe_id !== pipe.pipe_id);
+    dropOrphanTaps();
     state.selected = null;
+  } else if (state.tool === "tap") {
+    const d = state.draft;
+    const id = nextId("TAP-", new Set(d.taps.map((t) => t.tap_id)));
+    d.taps.push({ tap_id: id, label: `Tap ${id.slice(4)}`, pipe_id: pipe.pipe_id, position_fraction: fractionAlong(pipe, svgPoint(event)) });
+    state.selected = { kind: "tap", id };
   } else {
     state.selected = { kind: "pipe", id: pipe.pipe_id };
   }
   showDraft();
+}
+
+function onEditTapClick(tap) {
+  if (state.drag?.moved) return;
+  if (state.tool === "delete") {
+    state.draft.taps = state.draft.taps.filter((t) => t.tap_id !== tap.tap_id);
+    state.selected = null;
+  } else {
+    state.selected = { kind: "tap", id: tap.tap_id };
+  }
+  showDraft();
+}
+
+function startTapDrag(event, tap) {
+  if (!state.editing || state.tool !== "move") return;
+  event.preventDefault();
+  event.stopPropagation();
+  state.drag = { tapId: tap.tap_id, moved: false };
+  state.selected = { kind: "tap", id: tap.tap_id };
 }
 
 function startDrag(event, sensor) {
@@ -1011,6 +1101,14 @@ function startDrag(event, sensor) {
 
 function onDragMove(event) {
   if (!state.drag) return;
+  if (state.drag.tapId) {
+    const spec = state.draft.taps.find((t) => t.tap_id === state.drag.tapId);
+    const pipe = state.pipes.get(spec.pipe_id);
+    if (pipe) spec.position_fraction = fractionAlong(pipe, svgPoint(event));
+    state.drag.moved = true;
+    showDraft();
+    return;
+  }
   const spec = state.draft.sensors.find((s) => s.sensor_id === state.drag.id);
   Object.assign(spec, svgPoint(event));
   state.drag.moved = true;
@@ -1022,7 +1120,8 @@ function renderSelection() {
   const sel = state.selected;
   const item = sel?.kind === "sensor"
     ? state.draft.sensors.find((s) => s.sensor_id === sel.id)
-    : sel?.kind === "pipe" ? state.draft.pipes.find((p) => p.pipe_id === sel.id) : null;
+    : sel?.kind === "pipe" ? state.draft.pipes.find((p) => p.pipe_id === sel.id)
+    : sel?.kind === "tap" ? state.draft.taps.find((t) => t.tap_id === sel.id) : null;
   if (!item) {
     box.innerHTML = `<p class="muted">Nothing selected.</p>`;
     return;
@@ -1033,8 +1132,12 @@ function renderSelection() {
          .map(([v, n]) => `<option value="${v}"${(item.material ?? "copper") === v ? " selected" : ""}>${n === "uPVC" ? "uPVC plastic" : "Copper"}</option>`)
          .join("")}</select></label>
        <p class="muted">Joins ${esc(item.start_sensor_id)} and ${esc(item.end_sensor_id)}. Length drives the acoustics; the drawing is only a schematic.</p>`
+    : sel.kind === "tap"
+    ? `<label>Position along the pipe (%)<input type="number" id="sel-position" min="2" max="98" step="1" value="${Math.round(item.position_fraction * 100)}"></label>
+       <p class="muted">On ${esc(item.pipe_id)}. Drag it to move it along the pipe.</p>`
     : `<p class="muted">Position ${Math.round(item.x)}, ${Math.round(item.y)} on the drawing.</p>`;
-  box.innerHTML = `<p><strong>${sel.kind === "pipe" ? "Pipe" : "Sensor"} ${esc(sel.id)}</strong></p>
+  const kind = { pipe: "Pipe", sensor: "Sensor", tap: "Tap" }[sel.kind];
+  box.innerHTML = `<p><strong>${kind} ${esc(sel.id)}</strong></p>
     <label>Label<input type="text" id="sel-label" maxlength="60" value="${esc(item.label)}"></label>${lengthField}`;
   $("#sel-label").addEventListener("input", (e) => {
     item.label = e.target.value;
@@ -1042,6 +1145,11 @@ function renderSelection() {
   $("#sel-length")?.addEventListener("input", (e) => {
     const value = Number(e.target.value);
     if (value > 0) item.length_m = value;
+  });
+  $("#sel-position")?.addEventListener("change", (e) => {
+    const value = Number(e.target.value);
+    if (value >= 2 && value <= 98) item.position_fraction = value / 100;
+    showDraft();
   });
   $("#sel-material")?.addEventListener("change", (e) => {
     item.material = e.target.value;
@@ -1117,6 +1225,7 @@ function importLayout() {
 
 function setupEditor() {
   $("#btn-edit").addEventListener("click", openEditor);
+  $("#btn-taps-auto").addEventListener("click", resetTaps);
   $("#btn-cancel-edit").addEventListener("click", closeEditor);
   $("#btn-save-layout").addEventListener("click", saveDraft);
   $("#generate-form").addEventListener("submit", generateLayout);
@@ -1189,7 +1298,7 @@ async function loadTelemetry() {
   renderFlowChart(state.telemetry);
   const latest = state.telemetry.flow[state.telemetry.flow.length - 1];
   if (latest) {
-    updateTaps(latest.metered_lpm);
+    updateTaps(latest.metered_lpm, state.telemetry.tap_lpm ?? TAP_LPM);
     refreshFlows();
   }
   renderFeed(state.telemetry.readings);

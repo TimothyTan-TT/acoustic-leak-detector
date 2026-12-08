@@ -15,3 +15,5 @@ class TelemetryView(BaseModel):
     demo_minutes_per_second: float
     clock_minute_of_day: int
     night_flow: NightFlowReport
+    tap_lpm: float
+    """Flow through one tap the operator turned on."""

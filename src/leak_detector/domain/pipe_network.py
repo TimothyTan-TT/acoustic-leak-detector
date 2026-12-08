@@ -2,6 +2,7 @@ import heapq
 from collections.abc import Iterable
 
 from leak_detector.domain.building_layout import BuildingLayout
+from leak_detector.domain.default_tap_placer import DefaultTapPlacer
 from leak_detector.domain.pipe import Pipe
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_run import PipeRun
@@ -9,12 +10,15 @@ from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor import Sensor
 from leak_detector.domain.sensor_spec import SensorSpec
 from leak_detector.domain.sensor_status import SensorStatus
+from leak_detector.domain.tap import Tap
+from leak_detector.domain.tap_spec import TapSpec
+from leak_detector.domain.tap_state import TapState
 
 
 class PipeNetwork:
     """Graph of sensors (nodes) joined by pipe segments (edges), with live sensor status."""
 
-    def __init__(self, sensors: Iterable[Sensor], pipes: Iterable[Pipe]) -> None:
+    def __init__(self, sensors: Iterable[Sensor], pipes: Iterable[Pipe], taps: Iterable[Tap] = ()) -> None:
         self._sensors: dict[str, Sensor] = {}
         for sensor in sensors:
             if sensor.sensor_id in self._sensors:
@@ -32,15 +36,25 @@ class PipeNetwork:
             self._adjacency[pipe.start_sensor_id].append(pipe)
             self._adjacency[pipe.end_sensor_id].append(pipe)
         self._status: dict[str, SensorStatus] = dict.fromkeys(self._sensors, SensorStatus.OK)
+        self._taps: dict[str, Tap] = {}
+        for tap in taps:
+            if tap.tap_id in self._taps:
+                raise ValueError(f"Duplicate tap id {tap.tap_id}")
+            if tap.pipe_id not in self._pipes:
+                raise ValueError(f"Tap {tap.tap_id} is on unknown pipe {tap.pipe_id}")
+            self._taps[tap.tap_id] = tap
+        self._tap_state: dict[str, TapState] = dict.fromkeys(self._taps, TapState.AUTO)
 
     @classmethod
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
+        taps = layout.taps if layout.taps is not None else DefaultTapPlacer().place(layout.sensors, layout.pipes)
         return cls(
             (Sensor(s.sensor_id, s.label, s.x, s.y) for s in layout.sensors),
             (
                 Pipe(p.pipe_id, p.label, p.start_sensor_id, p.end_sensor_id, p.length_m, p.material)
                 for p in layout.pipes
             ),
+            (Tap(t.tap_id, t.label, t.pipe_id, t.position_fraction) for t in taps),
         )
 
     def to_layout(self, name: str) -> BuildingLayout:
@@ -58,6 +72,10 @@ class PipeNetwork:
                 )
                 for p in self.pipes
             ],
+            taps=[
+                TapSpec(tap_id=t.tap_id, label=t.label, pipe_id=t.pipe_id, position_fraction=t.position_fraction)
+                for t in self.taps
+            ],
         )
 
     def copy_statuses_from(self, other: "PipeNetwork") -> None:
@@ -65,6 +83,21 @@ class PipeNetwork:
         for sensor_id in self._sensors:
             if sensor_id in other._status:
                 self._status[sensor_id] = other._status[sensor_id]
+        for tap_id, state in other._tap_state.items():
+            if tap_id in self._tap_state:
+                self._tap_state[tap_id] = state
+
+    @property
+    def taps(self) -> list[Tap]:
+        return list(self._taps.values())
+
+    def tap_state(self, tap_id: str) -> TapState:
+        return self._tap_state[tap_id]
+
+    def set_tap_state(self, tap_id: str, state: TapState) -> None:
+        if tap_id not in self._taps:
+            raise KeyError(tap_id)
+        self._tap_state[tap_id] = state
 
     @property
     def sensors(self) -> list[Sensor]:

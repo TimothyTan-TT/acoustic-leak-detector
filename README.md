@@ -26,6 +26,11 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   minute) with near-zero demand overnight. Between 2 and 4 AM, if supply flow never drops
   below 0.4 L/min, the check reports a probable leak, the same minimum-night-flow idea
   utilities use on district meters.
+- **Taps**: tap outlets are part of the building layout (`taps`: id, label, pipe and position
+  along it). Click a tap to turn it on or off; taps you have not touched open and close to
+  match metered use, and *Taps back to automatic* hands them all back. In the editor, *Add
+  tap* puts one on a pipe, drag a tap to move it, and Delete removes it. Layouts saved
+  before taps existed get two taps on each branch pipe.
 - **Pipe materials**: each pipe is copper or uPVC (layout field `material`, default copper;
   the generated block uses copper risers and uPVC branches). The map colours pipes by
   material, the editor sets it per pipe, and simulations use the pipe's own material
@@ -146,6 +151,7 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
+| PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |

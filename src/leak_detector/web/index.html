@@ -20,7 +20,7 @@
     <div class="main-col">
     <section class="card map-card">
       <div class="card-head">
-        <h2>Pipe network <button type="button" id="btn-edit" class="small">Edit building</button></h2>
+        <h2>Pipe network <button type="button" id="btn-edit" class="small">Edit building</button> <button type="button" id="btn-taps-auto" class="small" hidden>Taps back to automatic</button></h2>
         <ul class="legend">
           <li><span class="dot ok"></span>Listening</li>
           <li><span class="dot red"></span>Closest sensor</li>
@@ -38,7 +38,7 @@
         </ul>
       </div>
       <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
-      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a red leak dot to repair it. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
+      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a red leak dot to repair it. Click a tap to turn it on or off. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
 
     <div class="live-grid">
@@ -95,6 +95,7 @@
           <button type="button" data-tool="move">Select / move</button>
           <button type="button" data-tool="sensor">Add sensor</button>
           <button type="button" data-tool="pipe">Add pipe</button>
+          <button type="button" data-tool="tap">Add tap</button>
           <button type="button" data-tool="delete">Delete</button>
         </div>
         <p class="hint" id="tool-hint"></p>

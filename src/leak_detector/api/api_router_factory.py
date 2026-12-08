@@ -4,6 +4,7 @@ from leak_detector.analysis.event_summary import EventSummary
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.api.network_view import NetworkView
 from leak_detector.api.sensor_status_update import SensorStatusUpdate
+from leak_detector.api.tap_state_update import TapStateUpdate
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
@@ -35,6 +36,14 @@ class ApiRouterFactory:
                 service.set_sensor_status(sensor_id, update.status)
             except KeyError as error:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            return NetworkView.of(service.network)
+
+        @router.put("/taps/{tap_id}/state")
+        def put_tap_state(tap_id: str, update: TapStateUpdate) -> NetworkView:
+            try:
+                service.set_tap_state(tap_id, update.state)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown tap {tap_id}") from error
             return NetworkView.of(service.network)
 
         @router.post("/simulations")

@@ -237,3 +237,8 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .tap-swatch { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #6c7886; display: inline-block; }
 .tap-swatch.open { background: var(--water); border-color: var(--water); }
 .legend { flex-wrap: wrap; row-gap: 6px; } .legend li { white-space: nowrap; }
+.tap { cursor: pointer; }
+.tap.manual { stroke: #e6edf3; stroke-width: 2.5; }
+.tap.edit { fill: var(--card); stroke: #8fb3e8; }
+.tap.edit.selected { fill: var(--accent); stroke: var(--accent); }
+.tools button[data-tool="delete"] { grid-column: span 2; }

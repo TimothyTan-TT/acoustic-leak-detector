@@ -1,5 +1,6 @@
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
+from leak_detector.domain.default_tap_placer import DefaultTapPlacer
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor_spec import SensorSpec
@@ -41,7 +42,8 @@ class DemoBuildingFactory:
             pipe.model_copy(update={"material": p.riser_material if "RISER" in pipe.pipe_id else p.branch_material})
             for pipe in pipes
         ]
-        return BuildingLayout(name=f"{p.floors}-storey block", sensors=sensors, pipes=pipes)
+        taps = DefaultTapPlacer().place(sensors, pipes)
+        return BuildingLayout(name=f"{p.floors}-storey block", sensors=sensors, pipes=pipes, taps=taps)
 
     @staticmethod
     def _pipe(pipe_id: str, label: str, ends: tuple[str, str], length_m: float) -> PipeSpec:

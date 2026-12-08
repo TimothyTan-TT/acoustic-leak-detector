@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.sensor_status import SensorStatus
+from leak_detector.domain.tap_state import TapState
 from leak_detector.service.active_leak import ActiveLeak
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_check import NightFlowCheck
@@ -38,6 +39,7 @@ class TelemetrySimulator:
     WEAK_SIGNAL_DBM = -85.0
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
     MINUTES_PER_DAY = 24 * 60
+    TAP_LPM = 6.0  # one fully open tap, a demo guess
     CLOCK_NOW_AT_START = 21 * 60  # opens at 21:00: evening use is visible, and the 2 to 4 AM check comes in 5 minutes
     # Typical metered demand (L/min) by hour: near zero overnight, peaks morning and evening.
     DEMAND_BY_HOUR = (0.2,) * 5 + (4.0,) + (22.0,) * 3 + (10.0,) * 8 + (14.0,) + (20.0,) * 4 + (6.0,) * 2
@@ -57,10 +59,14 @@ class TelemetrySimulator:
         leaks = list(leaks)
         now = self._clock()
         leak_flow = sum(leak.flow_lpm for leak in leaks)
+        states = [network.tap_state(t.tap_id) for t in network.taps]
+        # Taps the operator turned on run flat out; the usual demand only goes to taps left on auto.
+        manual_lpm = self.TAP_LPM * states.count(TapState.ON)
+        demand_share = 1.0 if not states or TapState.AUTO in states else 0.0
         due = int((now - self._started).total_seconds() * self.DEMO_MINUTES_PER_SECOND) + self.HISTORY_MINUTES
         behind = due - self._minute
         for _ in range(min(behind, self.MAX_CATCH_UP_MINUTES)):
-            self._step_flow(leak_flow)
+            self._step_flow(leak_flow, manual_lpm, demand_share)
         if behind > self.MAX_CATCH_UP_MINUTES:
             # Nobody watched for a while: skip the gap rather than invent hours of history.
             skipped = behind - self.MAX_CATCH_UP_MINUTES
@@ -76,6 +82,7 @@ class TelemetrySimulator:
             demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND,
             clock_minute_of_day=self._flow[-1].minute_of_day,
             night_flow=self._night.report(),
+            tap_lpm=self.TAP_LPM,
         )
 
     @staticmethod
@@ -90,7 +97,7 @@ class TelemetrySimulator:
     def minute_of_day(self, minute: int) -> int:
         return (self.CLOCK_NOW_AT_START - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
 
-    def _step_flow(self, leak_flow: float) -> None:
+    def _step_flow(self, leak_flow: float, manual_lpm: float = 0.0, demand_share: float = 1.0) -> None:
         # Demand wanders like a building's taps: a random walk towards the usual level for the hour, plus bursts.
         minute_of_day = self.minute_of_day(self._minute)
         target = self.DEMAND_BY_HOUR[minute_of_day // 60]
@@ -98,7 +105,7 @@ class TelemetrySimulator:
         self._demand = min(max(self._demand, 0.0), 35.0)
         night = target < 1.0
         burst = self._rng.uniform(3, 8) if self._rng.random() < (0.04 if night else 0.25) else 0.0
-        metered = round(min(self._demand + burst, 40.0), 1)
+        metered = round(min(self._demand + burst, 40.0) * demand_share + manual_lpm, 1)
         sample = FlowSample(
             minute=self._minute,
             minute_of_day=minute_of_day,

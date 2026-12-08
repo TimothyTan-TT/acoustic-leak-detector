@@ -2,6 +2,7 @@ from pydantic import BaseModel
 
 from leak_detector.api.pipe_view import PipeView
 from leak_detector.api.sensor_view import SensorView
+from leak_detector.api.tap_view import TapView
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_network import PipeNetwork
 
@@ -11,6 +12,7 @@ class NetworkView(BaseModel):
 
     sensors: list[SensorView]
     pipes: list[PipeView]
+    taps: list[TapView] = []
 
     @classmethod
     def of(cls, network: PipeNetwork) -> "NetworkView":
@@ -30,5 +32,15 @@ class NetworkView(BaseModel):
                     covered=network.run_for(PipeLocation(pipe_id=p.pipe_id, offset_m=p.length_m / 2)) is not None,
                 )
                 for p in network.pipes
+            ],
+            taps=[
+                TapView(
+                    tap_id=t.tap_id,
+                    label=t.label,
+                    pipe_id=t.pipe_id,
+                    position_fraction=t.position_fraction,
+                    state=network.tap_state(t.tap_id),
+                )
+                for t in network.taps
             ],
         )

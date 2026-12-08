@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor_spec import SensorSpec
+from leak_detector.domain.tap_spec import TapSpec
 
 
 class BuildingLayout(BaseModel):
@@ -17,6 +18,8 @@ class BuildingLayout(BaseModel):
     name: str = Field(default="Custom building", min_length=1, max_length=80)
     sensors: list[SensorSpec] = Field(min_length=2, max_length=200)
     pipes: list[PipeSpec] = Field(min_length=1, max_length=400)
+    taps: list[TapSpec] | None = Field(default=None, max_length=800)
+    """Tap outlets. None (layouts saved before taps were editable) means default taps on branch pipes."""
 
     @model_validator(mode="after")
     def _check_topology(self) -> Self:
@@ -39,4 +42,11 @@ class BuildingLayout(BaseModel):
             if pair in pairs:
                 raise ValueError(f"Two pipes join {ends[0]} and {ends[1]}")
             pairs.add(pair)
+        tap_ids = [t.tap_id for t in self.taps or []]
+        if len(set(tap_ids)) != len(tap_ids):
+            raise ValueError("Tap ids must be unique")
+        pipe_set = set(pipe_ids)
+        for tap in self.taps or []:
+            if tap.pipe_id not in pipe_set:
+                raise ValueError(f"Tap {tap.tap_id} is on unknown pipe {tap.pipe_id}")
         return self

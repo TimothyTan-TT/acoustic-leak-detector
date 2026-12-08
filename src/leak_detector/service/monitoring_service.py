@@ -12,6 +12,7 @@ from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
+from leak_detector.domain.tap_state import TapState
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.simulation_outcome import SimulationOutcome
@@ -128,6 +129,10 @@ class MonitoringService:
     def set_sensor_status(self, sensor_id: str, status: SensorStatus) -> None:
         with self._lock:
             self._network.set_status(sensor_id, status)
+
+    def set_tap_state(self, tap_id: str, state: TapState) -> None:
+        with self._lock:
+            self._network.set_tap_state(tap_id, state)
 
     def describe_model(self) -> ModelDescription:
         return self._gateway.describe_model()
