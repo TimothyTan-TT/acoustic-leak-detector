@@ -21,14 +21,63 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
 
 ## Run it
 
+Needs Python 3.12 or newer (`python --version`).
+
+macOS / Linux:
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e ".[dev]"
 leak-analysis-train          # optional: trains the model up front (otherwise on first start)
-leak-detector                # http://127.0.0.1:8000
+leak-detector                # open http://127.0.0.1:8000
 ```
 
-Set `ANTHROPIC_API_KEY` for Claude-written summaries. Or with Docker:
+Windows, Command Prompt (`cmd`):
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\activate.bat
+pip install -e ".[dev]"
+leak-analysis-train
+leak-detector
+```
+
+Windows, PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+leak-analysis-train
+leak-detector
+```
+
+If PowerShell refuses to run `Activate.ps1`, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or use the cmd steps.
+
+Using Anaconda or Miniconda instead of a venv: skip the venv lines and install into a
+conda env (a venv created from inside an active conda env is a common source of errors):
+
+```bat
+conda create -n leak-detector python=3.12 -y
+conda activate leak-detector
+pip install -e ".[dev]"
+leak-detector
+```
+
+Troubleshooting:
+
+- `source` is not a Windows command; use the activation line for your shell above.
+- `Permission denied ... .venv\Scripts\python.exe`: a `.venv` from an earlier attempt is
+  still in use (an open terminal, VS Code or antivirus). Close those, delete the `.venv`
+  folder (`rmdir /s /q .venv` in cmd), run `conda deactivate` if a conda env is active, and
+  create the venv again. Or use the conda steps above.
+- `leak-detector` not found: the environment is not active, or run `python -m leak_detector`.
+
+Set `ANTHROPIC_API_KEY` for Claude-written summaries (`set ANTHROPIC_API_KEY=...` in cmd,
+`$env:ANTHROPIC_API_KEY="..."` in PowerShell, `export ANTHROPIC_API_KEY=...` elsewhere).
+Or with Docker:
 
 ```bash
 docker build -t leak-detector . && docker run -p 8000:8000 -e ANTHROPIC_API_KEY leak-detector
