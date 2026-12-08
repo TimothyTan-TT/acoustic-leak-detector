@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acoustic Leak Detector · Demo dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%233fb950%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Acoustic Leak Detector</h1>
+      <p class="subtitle">Demo building · simulated sensors</p>
+    </div>
+    <div class="model-info" id="model-info">Loading model…</div>
+  </header>
+
+  <main class="layout">
+    <div class="main-col">
+    <section class="card map-card">
+      <div class="card-head">
+        <h2>Pipe network</h2>
+        <ul class="legend">
+          <li><span class="dot ok"></span>Listening</li>
+          <li><span class="dot red"></span>Closest sensor</li>
+          <li><span class="dot yellow"></span>Second sensor</li>
+          <li><span class="dot offline"></span>Offline</li>
+          <li><span class="dot fault"></span>Sensor fault</li>
+        </ul>
+      </div>
+      <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
+      <p class="hint">Click a sensor to take it offline, bring it back, or clear a fault.</p>
+    </section>
+
+    <section class="card log-card">
+      <h2>Event log</h2>
+      <table class="log">
+        <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Sensors</th><th>Position error</th></tr></thead>
+        <tbody id="log-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
+      </table>
+    </section>
+    </div>
+
+    <aside class="side">
+      <section class="card">
+        <h2>Simulate</h2>
+        <div class="row">
+          <button id="btn-random" class="primary">Random event</button>
+          <label class="toggle"><input type="checkbox" id="auto-toggle"> Auto every
+            <select id="auto-interval">
+              <option value="6000">6 s</option>
+              <option value="12000" selected>12 s</option>
+              <option value="30000">30 s</option>
+            </select>
+          </label>
+        </div>
+        <details id="configure">
+          <summary>Configure an event</summary>
+          <form id="config-form" class="form">
+            <label>Event
+              <select name="event_type">
+                <option value="">Random</option>
+                <option value="leak" selected>Leak</option>
+                <option value="fan">Fan noise (false alarm)</option>
+                <option value="tapping">Tapping (false alarm)</option>
+                <option value="running_water">Running water (false alarm)</option>
+                <option value="sensor_fault">Sensor fault</option>
+              </select>
+            </label>
+            <label>Pipe
+              <select name="pipe_id" id="pipe-select"><option value="">Random</option></select>
+            </label>
+            <label>Position along pipe <output id="position-out">50%</output>
+              <input type="range" name="position" min="0" max="100" value="50">
+            </label>
+            <label>Intensity <output id="intensity-out">0.60</output>
+              <input type="range" name="intensity" min="0" max="100" value="60">
+            </label>
+            <fieldset>
+              <legend>Also inject a sensor fault</legend>
+              <label>Fault
+                <select name="fault_kind">
+                  <option value="">None</option>
+                  <option value="flat_line">Flat line</option>
+                  <option value="detached">Detached</option>
+                  <option value="spikes">Spikes</option>
+                </select>
+              </label>
+              <label>Sensor
+                <select name="faulty_sensor_id" id="fault-sensor-select"><option value="">Either pipe end</option></select>
+              </label>
+            </fieldset>
+            <button type="submit" class="primary">Run configured event</button>
+            <p class="error" id="config-error" hidden></p>
+          </form>
+        </details>
+      </section>
+
+      <section class="card" id="report-card">
+        <h2>Latest event</h2>
+        <div id="report" class="report empty">No events yet. Run a simulation to begin.</div>
+      </section>
+    </aside>
+
+  </main>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

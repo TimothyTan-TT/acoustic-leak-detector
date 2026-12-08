@@ -1,0 +1,59 @@
+from fastapi import APIRouter, HTTPException, status
+
+from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.api.network_view import NetworkView
+from leak_detector.api.sensor_status_update import SensorStatusUpdate
+from leak_detector.service.monitoring_service import MonitoringService
+from leak_detector.service.simulation_outcome import SimulationOutcome
+from leak_detector.service.unknown_event_error import UnknownEventError
+from leak_detector.simulation.simulation_request import SimulationRequest
+
+
+class ApiRouterFactory:
+    """Builds the JSON API used by the dashboard."""
+
+    def __init__(self, service: MonitoringService) -> None:
+        self._service = service
+
+    def create(self) -> APIRouter:
+        router = APIRouter(prefix="/api")
+        service = self._service
+
+        @router.get("/network")
+        def get_network() -> NetworkView:
+            return NetworkView.of(service.network)
+
+        @router.put("/sensors/{sensor_id}/status")
+        def put_sensor_status(sensor_id: str, update: SensorStatusUpdate) -> NetworkView:
+            try:
+                service.set_sensor_status(sensor_id, update.status)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            return NetworkView.of(service.network)
+
+        @router.post("/simulations")
+        def post_simulation(request: SimulationRequest) -> SimulationOutcome:
+            try:
+                return service.simulate(request)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error.args[0])) from error
+            except ValueError as error:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+
+        @router.get("/events")
+        def get_events() -> list[SimulationOutcome]:
+            return service.history()
+
+        @router.post("/events/{event_id}/summary")
+        def post_summary(event_id: str) -> EventSummary:
+            try:
+                return service.summarise(event_id)
+            except UnknownEventError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown event {event_id}") from error
+
+        @router.get("/model")
+        def get_model() -> ModelDescription:
+            return service.describe_model()
+
+        return router

@@ -1,0 +1,17 @@
+from pydantic import BaseModel, ConfigDict, Field
+
+from leak_detector.simulation.event_type import EventType
+from leak_detector.simulation.fault_kind import FaultKind
+
+
+class SimulationRequest(BaseModel):
+    """Operator settings for a simulated event. Any field left empty is chosen at random."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: EventType | None = None
+    pipe_id: str | None = None
+    position_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    intensity: float | None = Field(default=None, ge=0.0, le=1.0)
+    faulty_sensor_id: str | None = None
+    fault_kind: FaultKind | None = None

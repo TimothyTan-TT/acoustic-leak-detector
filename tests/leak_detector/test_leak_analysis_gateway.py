@@ -1,0 +1,74 @@
+"""Integration tests: the dashboard adapter driving the real analysis engine."""
+
+import pytest
+
+from leak_analysis import LeakAnalyzer, WaveformSynthesizer
+from leak_analysis.model.model_trainer import ModelTrainer
+from leak_analysis.summary.template_summary_generator import TemplateSummaryGenerator
+from leak_detector.analysis.leak_analysis_gateway import LeakAnalysisGateway
+from leak_detector.domain.pipe_location import PipeLocation
+from leak_detector.domain.pipe_network import PipeNetwork
+from leak_detector.simulation.event_type import EventType
+from leak_detector.simulation.fault_kind import FaultKind
+from leak_detector.simulation.scenario_plan import ScenarioPlan
+
+
+@pytest.fixture(scope="module")
+def gateway() -> LeakAnalysisGateway:
+    model, _ = ModelTrainer(n_events=600, n_estimators=60, seed=7).train()
+    analyzer = LeakAnalyzer(model, TemplateSummaryGenerator())
+    return LeakAnalysisGateway(analyzer, WaveformSynthesizer(seed=3))
+
+
+def plan(event_type: EventType, offset_m: float = 4.0, intensity: float = 0.8, **fault: object) -> ScenarioPlan:
+    return ScenarioPlan.model_validate(
+        {
+            "event_type": event_type,
+            "location": PipeLocation(pipe_id="P-L2-E2", offset_m=offset_m),
+            "intensity": intensity,
+            **fault,
+        }
+    )
+
+
+def test_leak_is_found_near_the_right_sensor(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
+    scenario = plan(EventType.LEAK)
+    run = network.run_for(scenario.location)
+    assert run is not None
+    analysis = gateway.analyse("evt-1", scenario, run)
+    assert analysis.is_leak
+    assert (analysis.primary_sensor_id, analysis.secondary_sensor_id) == ("L2-E1", "L2-E2")
+    assert analysis.estimated_location is not None
+    assert analysis.estimated_location.pipe_id == "P-L2-E2"
+    assert analysis.estimated_location.offset_m == pytest.approx(4.0, abs=2.0)
+    assert set(analysis.waveforms) == {"L2-E1", "L2-E2"}
+    summary = gateway.summarise("evt-1")
+    assert summary.source == "template"
+    assert summary.summary
+
+
+def test_fan_is_a_false_alarm(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
+    scenario = plan(EventType.FAN, intensity=0.6)
+    run = network.run_for(scenario.location)
+    assert run is not None
+    analysis = gateway.analyse("evt-2", scenario, run)
+    assert analysis.is_false_alarm
+    assert not analysis.is_leak
+
+
+def test_sensor_fault_is_reported(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
+    scenario = plan(EventType.SENSOR_FAULT, intensity=0.0, faulty_sensor_id="L2-E2", fault_kind=FaultKind.FLAT_LINE)
+    run = network.run_for(scenario.location)
+    assert run is not None
+    analysis = gateway.analyse("evt-3", scenario, run)
+    assert [f.sensor_id for f in analysis.sensor_faults] == ["L2-E2"]
+    assert not analysis.is_leak
+
+
+def test_unknown_event_cannot_be_summarised(gateway: LeakAnalysisGateway) -> None:
+    with pytest.raises(KeyError):
+        gateway.summarise("missing")
+
+
+def test_model_is_described(gateway: LeakAnalysisGateway) -> None:
+    assert gateway.describe_model().model_type

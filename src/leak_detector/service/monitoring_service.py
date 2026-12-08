@@ -1,0 +1,118 @@
+import threading
+import uuid
+from collections import OrderedDict
+from datetime import UTC, datetime
+
+from leak_detector.analysis.analysis_gateway import AnalysisGateway
+from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.domain.pipe_network import PipeNetwork
+from leak_detector.domain.pipe_run import PipeRun
+from leak_detector.domain.sensor_status import SensorStatus
+from leak_detector.service.simulation_outcome import SimulationOutcome
+from leak_detector.service.unknown_event_error import UnknownEventError
+from leak_detector.simulation.event_type import EventType
+from leak_detector.simulation.scenario_plan import ScenarioPlan
+from leak_detector.simulation.scenario_planner import ScenarioPlanner
+from leak_detector.simulation.simulation_request import SimulationRequest
+
+
+class MonitoringService:
+    """Runs simulated events through the analysis engine and keeps the network state."""
+
+    HISTORY_SIZE = 50
+
+    def __init__(self, network: PipeNetwork, planner: ScenarioPlanner, gateway: AnalysisGateway) -> None:
+        self._network = network
+        self._planner = planner
+        self._gateway = gateway
+        self._history: OrderedDict[str, SimulationOutcome] = OrderedDict()
+        self._summaries: dict[str, EventSummary] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def network(self) -> PipeNetwork:
+        return self._network
+
+    def simulate(self, request: SimulationRequest) -> SimulationOutcome:
+        """Plan an event, let the two bracketing sensors 'hear' it, and analyse the result."""
+        with self._lock:
+            plan = self._planner.plan(request)
+            run = self._network.run_for(plan.location)
+            event_id = uuid.uuid4().hex[:12]
+            if run is None:
+                outcome = self._unheard(event_id, plan)
+            else:
+                self._check_fault_target(plan, run)
+                outcome = self._analyse(event_id, plan, run)
+            self._remember(outcome)
+            return outcome
+
+    def summarise(self, event_id: str) -> EventSummary:
+        """AI summary for an analysed event. Cached, because it may call an LLM."""
+        with self._lock:
+            if event_id in self._summaries:
+                return self._summaries[event_id]
+            outcome = self._history.get(event_id)
+        if outcome is None:
+            raise UnknownEventError(event_id)
+        if outcome.analysis is None:
+            summary = EventSummary(
+                event_id=event_id, summary=outcome.note or "No sensor heard this event.", source="system"
+            )
+        else:
+            summary = self._gateway.summarise(event_id)
+        with self._lock:
+            self._summaries[event_id] = summary
+        return summary
+
+    def history(self) -> list[SimulationOutcome]:
+        with self._lock:
+            return list(reversed(self._history.values()))
+
+    def set_sensor_status(self, sensor_id: str, status: SensorStatus) -> None:
+        with self._lock:
+            self._network.set_status(sensor_id, status)
+
+    def describe_model(self) -> ModelDescription:
+        return self._gateway.describe_model()
+
+    def _analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> SimulationOutcome:
+        analysis = self._gateway.analyse(event_id, plan, run)
+        for fault in analysis.sensor_faults:
+            self._network.set_status(fault.sensor_id, SensorStatus.FAULT)
+        error = None
+        if analysis.estimated_location is not None and plan.event_type is not EventType.SENSOR_FAULT:
+            error = round(abs(run.position_of(analysis.estimated_location) - run.position_of(plan.location)), 2)
+        return SimulationOutcome(
+            event_id=event_id,
+            created_at=datetime.now(UTC),
+            scenario=plan,
+            listening_sensor_ids=[run.start_sensor_id, run.end_sensor_id],
+            analysis=analysis,
+            location_error_m=error,
+        )
+
+    def _unheard(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:
+        return SimulationOutcome(
+            event_id=event_id,
+            created_at=datetime.now(UTC),
+            scenario=plan,
+            listening_sensor_ids=[],
+            analysis=None,
+            location_error_m=None,
+            note="No two online sensors bracket this pipe, so the event went undetected.",
+        )
+
+    def _check_fault_target(self, plan: ScenarioPlan, run: PipeRun) -> None:
+        listening = {run.start_sensor_id, run.end_sensor_id}
+        if plan.faulty_sensor_id is not None and plan.faulty_sensor_id not in listening:
+            raise ValueError(
+                f"Sensor {plan.faulty_sensor_id} does not listen to this pipe; choose one of {sorted(listening)}"
+            )
+
+    def _remember(self, outcome: SimulationOutcome) -> None:
+        self._history[outcome.event_id] = outcome
+        while len(self._history) > self.HISTORY_SIZE:
+            evicted, _ = self._history.popitem(last=False)
+            self._summaries.pop(evicted, None)
