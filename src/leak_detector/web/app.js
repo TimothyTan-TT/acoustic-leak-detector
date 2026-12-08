@@ -8,6 +8,7 @@ const state = {
   network: null,
   leakAges: new Map(), // leak_id -> the "how long" label beside its dot, updated in place every second
   view: "map", // which dashboard tab is showing
+  healthPick: null, // sensor chosen in the health editor
   repairedIds: new Set(), // leaks the operator repaired, so a late AI verdict doesn't bring their markers back
   sensors: new Map(),
   pipes: new Map(),
@@ -700,9 +701,10 @@ async function loadLeaks() {
   }
 }
 
-// How long a leak has been running, in building time. Water lost grows at the leak's flow every building
-// minute, so lost / flow is its age in building minutes, the same in the Python app and the browser demo.
+// How long a leak has been running, in building minutes (the server reports it; older servers only report
+// water lost, which grows at the leak's flow every building minute).
 function leakMinutes(leak) {
+  if (leak.minutes_running != null) return leak.minutes_running;
   return leak.flow_lpm > 0 ? leak.water_lost_l / leak.flow_lpm : 0;
 }
 
@@ -1391,6 +1393,8 @@ async function main() {
     draw();
   });
   setupDemand();
+  setupHealthEditor();
+  setupClockAndResets();
   loadTelemetry();
   setInterval(loadTelemetry, 1000);
   if (!REDUCED_MOTION) requestAnimationFrame(animateWater);
@@ -1423,6 +1427,7 @@ async function loadTelemetry() {
   renderDemand(state.telemetry);
   renderFeed(state.telemetry.readings);
   renderHealth(state.telemetry.readings);
+  if (state.network) fillHealthSensors();
 }
 
 function renderFlowChart(telemetry) {
@@ -1535,13 +1540,131 @@ function renderHealth(readings) {
   $("#health-body").innerHTML = readings
     .map(
       (r) =>
-        `<tr><td><strong>${esc(r.sensor_id)}</strong></td>` +
+        `<tr data-sensor="${esc(r.sensor_id)}"${r.sensor_id === state.healthPick ? ' class="picked"' : ""}>` +
+        `<td><strong>${esc(r.sensor_id)}</strong>${r.health_manual ? '<span class="manual-mark" title="Battery or signal set by hand">✎ set</span>' : ""}</td>` +
         `<td>${bar(r.battery_pct / 100, 0.4, 0.2, true)}<span class="muted small">${Math.round(r.battery_pct)}%</span></td>` +
         `<td title="${Math.round(r.signal_dbm)} dBm">${signalBars(r.signal_dbm)}</td>` +
         `<td>${heardText(r.last_heard_s)}</td>` +
         `<td class="${HEALTH_CLASS[r.health] ?? ""}">${esc(r.health[0].toUpperCase() + r.health.slice(1))}</td></tr>`,
     )
     .join("");
+}
+
+// ---- Sensor health editor ----
+
+function setupHealthEditor() {
+  const form = $("#health-form");
+  $("#health-body").addEventListener("click", (event) => {
+    const row = event.target.closest("tr[data-sensor]");
+    if (row) pickHealthSensor(row.dataset.sensor);
+  });
+  form.elements.sensor_id.addEventListener("change", (e) => pickHealthSensor(e.target.value));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = form.elements.sensor_id.value;
+    const number = (name) => (form.elements[name].value === "" ? null : Number(form.elements[name].value));
+    await healthCall(async () => {
+      await api(`/api/sensors/${encodeURIComponent(id)}/health`, {
+        method: "PUT",
+        body: JSON.stringify({ battery_pct: number("battery_pct"), signal_dbm: number("signal_dbm") }),
+      });
+      setNetwork(
+        await api(`/api/sensors/${encodeURIComponent(id)}/status`, {
+          method: "PUT",
+          body: JSON.stringify({ status: form.elements.status.value }),
+        }),
+      );
+    });
+  });
+  $("#health-auto").addEventListener("click", () => resetHealth(form.elements.sensor_id.value));
+  $("#health-all-auto").addEventListener("click", () => resetHealth(null));
+}
+
+async function resetHealth(sensorId) {
+  const ids = sensorId ? [sensorId] : state.network.sensors.map((s) => s.sensor_id);
+  await healthCall(async () => {
+    if (sensorId) {
+      await api(`/api/sensors/${encodeURIComponent(sensorId)}/health`, { method: "PUT", body: "{}" });
+    } else {
+      await api("/api/sensors/health", { method: "DELETE" });
+    }
+    let network = null;
+    for (const id of ids) {
+      if (state.sensors.get(id)?.status === "ok") continue;
+      network = await api(`/api/sensors/${encodeURIComponent(id)}/status`, { method: "PUT", body: JSON.stringify({ status: "ok" }) });
+    }
+    if (network) setNetwork(network);
+    const form = $("#health-form");
+    form.elements.battery_pct.value = "";
+    form.elements.signal_dbm.value = "";
+    form.elements.status.value = "ok";
+  });
+}
+
+async function healthCall(work) {
+  const error = $("#health-error");
+  error.hidden = true;
+  try {
+    await work();
+    await loadTelemetry();
+  } catch (e) {
+    error.textContent = e.message;
+    error.hidden = false;
+  }
+}
+
+function fillHealthSensors() {
+  const select = $("#health-form").elements.sensor_id;
+  const ids = state.network.sensors.map((s) => s.sensor_id);
+  if ([...select.options].map((o) => o.value).join() === ids.join()) return;
+  select.replaceChildren(...state.network.sensors.map((s) => new Option(`${s.sensor_id} · ${s.label}`, s.sensor_id)));
+  pickHealthSensor(ids.includes(state.healthPick) ? state.healthPick : ids[0]);
+}
+
+function pickHealthSensor(id) {
+  const form = $("#health-form");
+  state.healthPick = id;
+  form.elements.sensor_id.value = id;
+  const sensor = state.sensors.get(id);
+  form.elements.status.value = sensor && ["ok", "offline", "fault"].includes(sensor.status) ? sensor.status : "ok";
+  const reading = state.telemetry?.readings.find((r) => r.sensor_id === id);
+  form.elements.battery_pct.value = reading?.health_manual ? Math.round(reading.battery_pct) : "";
+  form.elements.signal_dbm.value = reading?.health_manual ? Math.round(reading.signal_dbm) : "";
+  for (const row of document.querySelectorAll("#health-body tr")) row.classList.toggle("picked", row.dataset.sensor === id);
+}
+
+// ---- Building clock and resets ----
+
+function setupClockAndResets() {
+  const form = $("#clock-form");
+  $("#clock-button").addEventListener("click", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      form.elements.time.value = clockText(state.telemetry?.clock_minute_of_day ?? 0);
+      form.elements.time.focus();
+    }
+  });
+  $("#clock-cancel").addEventListener("click", () => (form.hidden = true));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const [h, m] = form.elements.time.value.split(":").map(Number);
+    try {
+      await api("/api/clock", { method: "PUT", body: JSON.stringify({ minute_of_day: h * 60 + m }) });
+      form.hidden = true;
+      await loadTelemetry();
+    } catch (error) {
+      alertInPanel(`Could not set the clock: ${error.message}`);
+    }
+  });
+  $("#btn-reset-totals").addEventListener("click", async () => {
+    state.leaks = await api("/api/leaks/reset", { method: "POST" });
+    state.leakCount = -1;
+    loadLeaks();
+  });
+  $("#btn-clear-log").addEventListener("click", () => {
+    state.log = [];
+    $("#log-body").innerHTML = '<tr><td colspan="7" class="muted">Nothing yet.</td></tr>';
+  });
 }
 
 // ---- Water use: daily profile and controls ----

@@ -23,3 +23,5 @@ class SensorReading(BaseModel):
     signal_dbm: float
     last_heard_s: float
     health: SensorHealth
+    health_manual: bool = False
+    """True when the operator set this sensor's battery or signal by hand."""

@@ -22,6 +22,7 @@ class LeakLedger:
         self._active: dict[str, ActiveLeak] = {}
         self._lost_by_repaired_l = 0.0
         self._leak_counts: dict[str, int] = {}
+        self._counted_from: datetime | None = None
 
     @staticmethod
     def flow_for(intensity: float) -> float:
@@ -53,6 +54,12 @@ class LeakLedger:
             self.repair(leak_id)
         return count
 
+    def reset_totals(self) -> None:
+        """Start counting water lost, its cost and the leak history again from now. Active leaks keep running."""
+        self._lost_by_repaired_l = 0.0
+        self._leak_counts = {}
+        self._counted_from = self._clock()
+
     def keep_pipes(self, pipe_ids: Iterable[str]) -> None:
         """Forget leaks on pipes that were removed from the building (their losses still count)."""
         keep = set(pipe_ids)
@@ -64,7 +71,13 @@ class LeakLedger:
     def view(self) -> LeakLedgerView:
         now = self._clock()
         active = [
-            leak.model_copy(update={"water_lost_l": round(self._lost(leak, now), 1)}) for leak in self._active.values()
+            leak.model_copy(
+                update={
+                    "water_lost_l": round(self._lost(leak, now), 1),
+                    "minutes_running": round(self._minutes(leak.started_at, now), 1),
+                }
+            )
+            for leak in self._active.values()
         ]
         lost = self._lost_by_repaired_l + sum(leak.water_lost_l for leak in active)
         return LeakLedgerView(
@@ -78,5 +91,8 @@ class LeakLedger:
         )
 
     def _lost(self, leak: ActiveLeak, now: datetime) -> float:
-        minutes = max((now - leak.started_at).total_seconds(), 0.0) * self.DEMO_MINUTES_PER_SECOND
-        return leak.flow_lpm * minutes
+        since = leak.started_at if self._counted_from is None else max(leak.started_at, self._counted_from)
+        return leak.flow_lpm * self._minutes(since, now)
+
+    def _minutes(self, since: datetime, now: datetime) -> float:
+        return max((now - since).total_seconds(), 0.0) * self.DEMO_MINUTES_PER_SECOND

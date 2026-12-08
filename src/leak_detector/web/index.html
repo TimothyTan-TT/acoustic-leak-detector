@@ -14,7 +14,14 @@
       <p class="subtitle">Demo building · simulated sensors</p>
     </div>
     <div class="status-strip" aria-live="polite">
-      <div class="clock-box" title="Building clock. Demo time runs at 1 s = 1 building minute."><span>Building time</span><strong id="building-clock">--:--</strong></div>
+      <div class="clock-wrap">
+        <button type="button" class="clock-box" id="clock-button" title="Building clock (1 s = 1 building minute). Click to set the time."><span>Building time ✎</span><strong id="building-clock">--:--</strong></button>
+        <form id="clock-form" class="clock-form" hidden>
+          <label>Set building time <input type="time" name="time" required></label>
+          <div class="row"><button type="submit" class="small primary">Set</button><button type="button" class="small" id="clock-cancel">Cancel</button></div>
+          <p class="hint">Flow history and the night-flow check restart from the new time.</p>
+        </form>
+      </div>
       <div class="leak-strip" id="leak-strip"><span class="muted">No active leaks</span></div>
     </div>
     <div class="model-info" id="model-info">Loading model…</div>
@@ -88,11 +95,27 @@
           <thead><tr><th>Sensor</th><th>Battery</th><th>Signal</th><th>Last heard</th><th>Health</th></tr></thead>
           <tbody id="health-body"></tbody>
         </table>
+        <form id="health-form" class="health-form">
+          <h3>Set a sensor's health</h3>
+          <div class="health-grid">
+            <label>Sensor <select name="sensor_id"></select></label>
+            <label>State <select name="status"><option value="ok">Listening</option><option value="offline">Offline</option><option value="fault">Fault</option></select></label>
+            <label>Battery (%) <input type="number" name="battery_pct" min="0" max="100" step="1" placeholder="automatic"></label>
+            <label>Signal (dBm) <input type="number" name="signal_dbm" min="-120" max="-30" step="1" placeholder="automatic"></label>
+          </div>
+          <div class="row">
+            <button type="submit" class="small primary">Apply</button>
+            <button type="button" class="small" id="health-auto">Back to automatic</button>
+            <button type="button" class="small" id="health-all-auto">All sensors automatic</button>
+          </div>
+          <p class="hint">Click a row to pick its sensor. Leave battery or signal empty to let it vary on its own. Below 20% battery shows as low battery; below −85 dBm as weak signal. Offline and Fault change the map and how the AI treats the sensor.</p>
+          <p class="error" id="health-error" hidden></p>
+        </form>
       </section>
     </div>
 
     <section class="card log-card" data-tab="events">
-      <h2>Event log</h2>
+      <h2>Event log <button type="button" id="btn-clear-log" class="small">Clear log</button></h2>
       <table class="log">
         <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Loudness alarm</th><th>Sensors</th><th>Position error</th></tr></thead>
         <tbody id="log-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
@@ -154,7 +177,7 @@
         </div>
         <div class="row kpi-foot">
           <span class="muted small">Leaks keep running until repaired. Demo clock: 1 s = 1 building minute; water at S$1.50/m³.</span>
-          <button type="button" id="btn-repair-all" class="small">Repair all</button>
+          <span class="kpi-buttons"><button type="button" id="btn-reset-totals" class="small" title="Start water lost, cost and the leak history heatmap again from zero. Active leaks keep running.">Reset totals</button><button type="button" id="btn-repair-all" class="small">Repair all</button></span>
         </div>
       </section>
 

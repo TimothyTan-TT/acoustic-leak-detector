@@ -16,3 +16,6 @@ class ActiveLeak(BaseModel):
     started_at: datetime
     work_order: str | None
     water_lost_l: float = 0.0
+    """Water lost since the totals were last reset."""
+    minutes_running: float = 0.0
+    """Building minutes since the leak started."""

@@ -14,6 +14,7 @@ from leak_detector.telemetry.demand_profile import DemandProfile
 from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_check import NightFlowCheck
+from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
 from leak_detector.telemetry.sensor_reading import SensorHealth, SensorReading
 from leak_detector.telemetry.tap_reading import TapReading
 from leak_detector.telemetry.tap_usage_simulator import TapUsageSimulator
@@ -54,6 +55,8 @@ class TelemetrySimulator:
         self._flow: deque[FlowSample] = deque(maxlen=self.HISTORY_MINUTES)
         self._minute = 0
         self._started = self._clock()
+        self._clock_start = self.CLOCK_NOW_AT_START
+        self._health_overrides: dict[str, SensorHealthOverride] = {}
         self._profile = DemandProfile(DemandSettings())
         self._tap_usage = TapUsageSimulator(rng)
         self._virtual_taps = [(f"household-{i}", TapState.AUTO) for i in range(self.VIRTUAL_TAPS)]
@@ -99,6 +102,11 @@ class TelemetrySimulator:
         return [latest.get(tap_id, TapReading(tap_id=tap_id, open=False, flow_lpm=0.0)) for tap_id, _ in real_taps]
 
     @property
+    def clock_minute_of_day(self) -> int:
+        """Building time of the latest flow sample, as minutes after midnight."""
+        return self._flow[-1].minute_of_day
+
+    @property
     def demand(self) -> DemandSettings:
         return self._profile.settings
 
@@ -123,12 +131,33 @@ class TelemetrySimulator:
         """Quiet-pipe level each sensor learned 'overnight': 38 to 44 dB, fixed per sensor."""
         return 38.0 + (zlib.crc32(sensor_id.encode()) % 61) / 10
 
-    def _backfill(self) -> None:
+    def set_sensor_health(self, sensor_id: str, override: SensorHealthOverride) -> None:
+        """Fix a sensor's battery and signal (None values stay automatic)."""
+        if override.is_automatic:
+            self._health_overrides.pop(sensor_id, None)
+        else:
+            self._health_overrides[sensor_id] = override
+
+    def clear_sensor_health(self) -> None:
+        """Put every sensor's battery and signal back to automatic."""
+        self._health_overrides.clear()
+
+    def set_time(self, minute_of_day: int, leak_flow: float = 0.0) -> None:
+        """Jump the building clock. The flow history and the night-flow check start again from there,
+        filled in as if the building had been running normally, with today's leaks, for the last few hours."""
+        self._clock_start = minute_of_day % self.MINUTES_PER_DAY
+        self._flow.clear()
+        self._minute = 0
+        self._started = self._clock()
+        self._night = NightFlowCheck()
+        self._backfill(leak_flow)
+
+    def _backfill(self, leak_flow: float = 0.0) -> None:
         for _ in range(self.HISTORY_MINUTES):
-            self._step_flow(0.0)
+            self._step_flow(leak_flow)
 
     def minute_of_day(self, minute: int) -> int:
-        return (self.CLOCK_NOW_AT_START - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
+        return (self._clock_start - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
 
     def _step_flow(self, leak_flow: float) -> None:
         # Metered use is simply what every tap in the building is drawing this minute.
@@ -167,8 +196,12 @@ class TelemetrySimulator:
                 battery_pct=self._rng.uniform(15, 100), signal_dbm=self._rng.uniform(-80, -55), last_heard=now
             )
             self._sensors[sensor_id] = state
+        override = self._health_overrides.get(sensor_id, SensorHealthOverride())
+        # The automatic values keep drifting underneath a manual setting, so "back to automatic" picks them up again.
         state.battery_pct = max(state.battery_pct - 0.002, 0.0)
         state.signal_dbm = min(max(state.signal_dbm + self._rng.gauss(0, 0.8), -95.0), -45.0)
+        battery = override.battery_pct if override.battery_pct is not None else state.battery_pct
+        signal = override.signal_dbm if override.signal_dbm is not None else state.signal_dbm
         if status is not SensorStatus.OFFLINE:
             state.last_heard = now
         baseline = self.baseline_db(sensor_id)
@@ -185,19 +218,20 @@ class TelemetrySimulator:
             leak_band_db=level,
             baseline_db=round(baseline, 1),
             leak_probability=probability,
-            battery_pct=round(state.battery_pct, 1),
-            signal_dbm=round(state.signal_dbm, 1),
+            battery_pct=round(battery, 1),
+            signal_dbm=round(signal, 1),
             last_heard_s=round(max((now - state.last_heard).total_seconds(), 0.0), 1),
-            health=self._health(status, state),
+            health=self._health(status, battery, signal),
+            health_manual=not override.is_automatic,
         )
 
-    def _health(self, status: SensorStatus, state: _SensorState) -> SensorHealth:
+    def _health(self, status: SensorStatus, battery_pct: float, signal_dbm: float) -> SensorHealth:
         if status is SensorStatus.OFFLINE:
             return "offline"
         if status is SensorStatus.FAULT:
             return "fault"
-        if state.battery_pct < self.LOW_BATTERY_PCT:
+        if battery_pct < self.LOW_BATTERY_PCT:
             return "low battery"
-        if state.signal_dbm < self.WEAK_SIGNAL_DBM:
+        if signal_dbm < self.WEAK_SIGNAL_DBM:
             return "weak signal"
         return "good"

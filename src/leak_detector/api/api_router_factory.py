@@ -13,7 +13,9 @@ from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.simulation_request import SimulationRequest
+from leak_detector.telemetry.clock_setting import ClockSetting
 from leak_detector.telemetry.demand_settings import DemandSettings
+from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
 
@@ -96,6 +98,43 @@ class ApiRouterFactory:
             service.repair_all_leaks()
             return service.leaks()
 
+        self._add_live_routes(router)
+
+        @router.get("/model")
+        def get_model() -> ModelDescription:
+            return service.describe_model()
+
+        return router
+
+    def _add_live_routes(self, router: APIRouter) -> None:
+        """Building clock, water use, live feed, sensor health and leak totals."""
+        service = self._service
+
+        @router.put("/sensors/{sensor_id}/health")
+        def put_sensor_health(sensor_id: str, override: SensorHealthOverride) -> SensorHealthOverride:
+            try:
+                service.set_sensor_health(sensor_id, override)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            return override
+
+        @router.delete("/sensors/health")
+        def clear_sensor_health() -> None:
+            service.clear_sensor_health()
+
+        @router.post("/leaks/reset")
+        def reset_leak_totals() -> LeakLedgerView:
+            service.reset_leak_totals()
+            return service.leaks()
+
+        @router.get("/clock")
+        def get_clock() -> ClockSetting:
+            return service.clock()
+
+        @router.put("/clock")
+        def put_clock(setting: ClockSetting) -> ClockSetting:
+            return service.set_clock(setting)
+
         @router.get("/telemetry")
         def get_telemetry() -> TelemetryView:
             return service.telemetry()
@@ -107,9 +146,3 @@ class ApiRouterFactory:
         @router.put("/demand")
         def put_demand(settings: DemandSettings) -> DemandSettings:
             return service.set_demand(settings)
-
-        @router.get("/model")
-        def get_model() -> ModelDescription:
-            return service.describe_model()
-
-        return router

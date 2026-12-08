@@ -21,8 +21,10 @@ from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
+from leak_detector.telemetry.clock_setting import ClockSetting
 from leak_detector.telemetry.demand_preset import DemandPreset
 from leak_detector.telemetry.demand_settings import DemandSettings
+from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
@@ -114,6 +116,21 @@ class MonitoringService:
         with self._lock:
             return self._ledger.repair(leak_id)
 
+    def reset_leak_totals(self) -> None:
+        with self._lock:
+            self._ledger.reset_totals()
+
+    def clock(self) -> ClockSetting:
+        with self._lock:
+            return ClockSetting(minute_of_day=self._telemetry.clock_minute_of_day)
+
+    def set_clock(self, setting: ClockSetting) -> ClockSetting:
+        """Move the building clock to a chosen time of day."""
+        with self._lock:
+            leak_flow = self._ledger.view().leak_flow_lpm
+            self._telemetry.set_time(setting.minute_of_day, leak_flow)
+            return setting
+
     def repair_all_leaks(self) -> int:
         with self._lock:
             return self._ledger.repair_all()
@@ -143,6 +160,15 @@ class MonitoringService:
     def set_sensor_status(self, sensor_id: str, status: SensorStatus) -> None:
         with self._lock:
             self._network.set_status(sensor_id, status)
+
+    def set_sensor_health(self, sensor_id: str, override: SensorHealthOverride) -> None:
+        with self._lock:
+            self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
+            self._telemetry.set_sensor_health(sensor_id, override)
+
+    def clear_sensor_health(self) -> None:
+        with self._lock:
+            self._telemetry.clear_sensor_health()
 
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
         with self._lock:

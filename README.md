@@ -20,6 +20,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   every active leak, with how long it has been running, stay in the top bar on all tabs.
   Each red leak dot also shows its running time; click it to repair, and the AI estimate
   (dashed outline) and blinking sensors clear with it.
+- **Controls**: click the building clock to set any time of day (flow history and the night-flow
+  check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
+  leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
+  sensor's battery, signal and state (listening, offline, fault) by hand, or put it back to automatic.
 - **Live view**: animated water flows along the pipes from the pump, faster and brighter
   on the path feeding each active leak. A leak history heatmap shades pipes by how many
   leaks they have had. A simulated live feed (`/api/telemetry`) streams every second:
@@ -162,6 +166,10 @@ also publish the image to GitHub Container Registry.
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
+| POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |
+| GET / PUT | `/api/clock` | Building time as `minute_of_day`; setting it restarts the flow history |
+| PUT | `/api/sensors/{id}/health` | Set a sensor's `battery_pct` / `signal_dbm` by hand (`null` = automatic) |
+| DELETE | `/api/sensors/health` | Put every sensor's battery and signal back to automatic |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
