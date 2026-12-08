@@ -16,6 +16,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   AI with a simple loudness alarm, view octave-band spectra, and watch active leaks lose
   water (litres and cost at an assumed S$1.50/m³) until you repair them. Pipes without
   two working sensors show as coverage gaps.
+- **Tabs**: *Building map*, *Water use*, *Sensors* and *Events & AI*. The building clock and
+  every active leak, with how long it has been running, stay in the top bar on all tabs.
+  Each red leak dot also shows its running time; click it to repair, and the AI estimate
+  (dashed outline) and blinking sensors clear with it.
 - **Live view**: animated water flows along the pipes from the pump, faster and brighter
   on the path feeding each active leak. A leak history heatmap shades pipes by how many
   leaks they have had. A simulated live feed (`/api/telemetry`) streams every second:

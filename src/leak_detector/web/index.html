@@ -13,12 +13,23 @@
       <h1>Acoustic Leak Detector</h1>
       <p class="subtitle">Demo building · simulated sensors</p>
     </div>
+    <div class="status-strip" aria-live="polite">
+      <div class="clock-box" title="Building clock. Demo time runs at 1 s = 1 building minute."><span>Building time</span><strong id="building-clock">--:--</strong></div>
+      <div class="leak-strip" id="leak-strip"><span class="muted">No active leaks</span></div>
+    </div>
     <div class="model-info" id="model-info">Loading model…</div>
   </header>
 
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+    <button type="button" role="tab" data-view="map">Building map <span class="tab-badge" id="tab-leaks" hidden></span></button>
+    <button type="button" role="tab" data-view="water">Water use</button>
+    <button type="button" role="tab" data-view="sensors">Sensors</button>
+    <button type="button" role="tab" data-view="events">Events &amp; AI</button>
+  </nav>
+
   <main class="layout">
     <div class="main-col">
-    <section class="card map-card">
+    <section class="card map-card" data-tab="map">
       <div class="card-head">
         <h2>Pipe network <button type="button" id="btn-edit" class="small">Edit building</button> <button type="button" id="btn-taps-auto" class="small" hidden>Taps back to automatic</button></h2>
         <ul class="legend">
@@ -44,9 +55,9 @@
 
     <div class="live-grid">
       <div class="live-col">
-        <section class="card">
+        <section class="card" data-tab="water">
           <div class="card-head">
-            <h2>Water flow: supply vs metered use <span class="clock" id="building-clock" title="Building clock (1 s = 1 building minute)"></span></h2>
+            <h2>Water flow: supply vs metered use</h2>
             <ul class="legend">
               <li><span class="swatch supply"></span>Supply inflow</li>
               <li><span class="swatch metered"></span>Metered use (smart meters)</li>
@@ -58,7 +69,7 @@
           <div class="night-flow" id="night-flow"></div>
         </section>
 
-      <section class="card">
+      <section class="card" data-tab="sensors">
         <div class="card-head">
           <h2>Live sensor feed</h2>
           <span class="muted small"><span class="live-dot"></span>Simulated readings, updated every second</span>
@@ -71,7 +82,7 @@
       </section>
       </div>
 
-      <section class="card">
+      <section class="card" data-tab="sensors">
         <h2>Sensor health</h2>
         <table class="log health">
           <thead><tr><th>Sensor</th><th>Battery</th><th>Signal</th><th>Last heard</th><th>Health</th></tr></thead>
@@ -80,7 +91,7 @@
       </section>
     </div>
 
-    <section class="card log-card">
+    <section class="card log-card" data-tab="events">
       <h2>Event log</h2>
       <table class="log">
         <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Loudness alarm</th><th>Sensors</th><th>Position error</th></tr></thead>
@@ -90,7 +101,7 @@
     </div>
 
     <aside class="side">
-      <section class="card" id="editor-card" hidden>
+      <section class="card" id="editor-card" data-tab="map" hidden>
         <h2>Edit building <span class="muted" id="draft-stats"></span></h2>
         <div class="tools" role="group" aria-label="Editing tool">
           <button type="button" data-tool="move">Select / move</button>
@@ -134,7 +145,7 @@
         </details>
       </section>
 
-      <section class="card kpi-card">
+      <section class="card kpi-card" data-tab="map water">
         <div class="kpis">
           <div><span>Active leaks</span><strong id="k-active">0</strong></div>
           <div><span>Leak flow (L/min)</span><strong id="k-flow">0.0</strong></div>
@@ -147,7 +158,7 @@
         </div>
       </section>
 
-      <section class="card" id="demand-card">
+      <section class="card" id="demand-card" data-tab="water">
         <h2>Water use</h2>
         <form id="demand-form" class="form" onsubmit="return false">
           <label>Pattern
@@ -173,7 +184,7 @@
         <p class="hint" id="demand-note"></p>
       </section>
 
-      <section class="card" id="simulate-card">
+      <section class="card" id="simulate-card" data-tab="map">
         <h2>Simulate</h2>
         <form id="conditions" class="form conditions" onsubmit="return false">
           <label>Pipe material
@@ -242,12 +253,12 @@
         </details>
       </section>
 
-      <section class="card" id="report-card">
+      <section class="card" id="report-card" data-tab="map events">
         <h2>Latest event</h2>
         <div id="report" class="report empty">No events yet. Run a simulation to begin.</div>
       </section>
 
-      <section class="card" id="recordings-card" hidden>
+      <section class="card" id="recordings-card" data-tab="events" hidden>
         <h2>Recordings</h2>
         <p class="hint">Upload a WAV recording from a pipe (a phone held against it works) to analyse it, or label it so the AI learns from it.</p>
         <div class="form">

@@ -6,6 +6,9 @@ const BULB_RADIUS = 11;
 
 const state = {
   network: null,
+  leakAges: new Map(), // leak_id -> the "how long" label beside its dot, updated in place every second
+  view: "map", // which dashboard tab is showing
+  repairedIds: new Set(), // leaks the operator repaired, so a late AI verdict doesn't bring their markers back
   sensors: new Map(),
   pipes: new Map(),
   alert: null, // { primary, secondary, phase: "detected" | "leak" | "calm" }
@@ -476,9 +479,10 @@ function draw() {
   }
 
   // Leak dots go above the AI's position markers so they can always be clicked to repair.
+  state.leakAges = new Map();
   if (state.leaks && !state.editing) {
     for (const leak of state.leaks.active) {
-      const p = pointOn(leak.location);
+      const p = clearOfBulbs(leak.location);
       if (!p) continue;
       const g = svg("g", { class: "active-leak" }, markerLayer);
       for (const [i, dx] of [-5, 0, 5].entries()) {
@@ -486,6 +490,9 @@ function draw() {
       }
       svg("circle", { cx: p.x, cy: p.y, r: 5.5, class: "leak-dot" }, g);
       svg("circle", { cx: p.x, cy: p.y, r: 13, class: "leak-hit" }, g);
+      const age = svg("text", { x: p.x + 15, y: p.y + 4, class: "leak-age" }, g);
+      age.textContent = leakAgeText(leak);
+      state.leakAges.set(leak.leak_id, age);
       svg("title", {}, g).textContent =
         `Active leak${leak.work_order ? ` (${leak.work_order})` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
       g.addEventListener("click", (event) => {
@@ -508,6 +515,24 @@ function draw() {
     svg("text", { x: sensor.x, y: sensor.y - 18, "text-anchor": "middle", class: "sensor-label" }, bulbLayer).textContent =
       sensor.sensor_id;
   }
+}
+
+// A leak right next to a sensor would hide under its bulb, so a click would hit the sensor instead.
+// Draw such a leak just outside the bulb, along its pipe.
+function clearOfBulbs(location) {
+  const p = pointOn(location);
+  const pipe = state.pipes.get(location.pipe_id);
+  if (!p || !pipe) return p;
+  const gap = BULB_RADIUS + 8;
+  for (const [near, far] of [[pipe.start_sensor_id, pipe.end_sensor_id], [pipe.end_sensor_id, pipe.start_sensor_id]]) {
+    const a = state.sensors.get(near), b = state.sensors.get(far);
+    if (!a || !b) continue;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length > 2 * gap && Math.hypot(p.x - a.x, p.y - a.y) < gap) {
+      return { x: a.x + ((b.x - a.x) * gap) / length, y: a.y + ((b.y - a.y) * gap) / length };
+    }
+  }
+  return p;
 }
 
 async function cycleSensor(sensor) {
@@ -667,11 +692,87 @@ async function loadLeaks() {
   $("#k-flow").textContent = `${l.leak_flow_lpm.toFixed(1)}`;
   $("#k-lost").textContent = `${Math.round(l.water_lost_l).toLocaleString()} L`;
   $("#k-cost").textContent = `S$${l.cost_sgd.toFixed(2)}`;
+  renderLeakStrip(l.active);
   const signature = `${l.active.length}|${JSON.stringify(l.leak_counts ?? {})}`;
   if (!state.editing && state.network && state.leakCount !== signature) {
     state.leakCount = signature;
     draw();
   }
+}
+
+// How long a leak has been running, in building time. Water lost grows at the leak's flow every building
+// minute, so lost / flow is its age in building minutes, the same in the Python app and the browser demo.
+function leakMinutes(leak) {
+  return leak.flow_lpm > 0 ? leak.water_lost_l / leak.flow_lpm : 0;
+}
+
+function durationText(minutes) {
+  const m = Math.floor(minutes);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+function leakAgeText(leak) {
+  return `⏱ ${durationText(leakMinutes(leak))}`;
+}
+
+// Active leaks in the top strip, with how long each has run, so they stay in view on every tab.
+function renderLeakStrip(active) {
+  for (const leak of active) {
+    const label = state.leakAges.get(leak.leak_id);
+    if (label) label.textContent = leakAgeText(leak);
+  }
+  const strip = $("#leak-strip");
+  const badge = $("#tab-leaks");
+  badge.hidden = active.length === 0;
+  badge.textContent = String(active.length);
+  if (!active.length) {
+    strip.innerHTML = '<span class="muted">No active leaks</span>';
+    return;
+  }
+  const sorted = [...active].sort((a, b) => leakMinutes(b) - leakMinutes(a));
+  strip.replaceChildren(
+    ...sorted.map((leak) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "leak-chip";
+      const pipe = state.pipes.get(leak.location.pipe_id);
+      chip.append(`${pipe?.label ?? leak.location.pipe_id} · leaking `);
+      const b = document.createElement("b");
+      b.textContent = durationText(leakMinutes(leak));
+      chip.append(b);
+      chip.title = `${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Show on the building map.`;
+      chip.addEventListener("click", () => showView("map"));
+      return chip;
+    }),
+  );
+}
+
+const VIEWS = ["map", "water", "sensors", "events"];
+
+function showView(view) {
+  if (!VIEWS.includes(view)) view = "map";
+  if (state.editing) view = "map"; // the editor lives on the map
+  state.view = view;
+  document.body.dataset.view = view;
+  for (const button of document.querySelectorAll(".tabs button")) {
+    button.setAttribute("aria-selected", String(button.dataset.view === view));
+  }
+  for (const card of document.querySelectorAll("[data-tab]")) {
+    card.classList.toggle("tab-off", !card.dataset.tab.split(" ").includes(view));
+  }
+  try {
+    if (location.hash.slice(1) !== view) history.replaceState(null, "", `#${view}`);
+  } catch {
+    /* sandboxed page without history access: the tab still switches */
+  }
+}
+
+function setupTabs() {
+  for (const button of document.querySelectorAll(".tabs button")) {
+    button.addEventListener("click", () => showView(button.dataset.view));
+  }
+  showView(location.hash.slice(1));
 }
 
 // Once the leak behind the last event is repaired, stop blinking its sensors and drop its position markers,
@@ -684,6 +785,10 @@ function clearRepairedAlert(active) {
     return;
   }
   if (!markers.leakSeen) return;
+  clearEventMarkers();
+}
+
+function clearEventMarkers() {
   state.alert = null;
   state.markers = null;
   state.activePipeIds = new Set();
@@ -691,6 +796,8 @@ function clearRepairedAlert(active) {
 }
 
 async function repairLeak(id) {
+  state.repairedIds.add(id);
+  if (state.markers?.eventId === id || state.markers?.pendingId === id) clearEventMarkers();
   try {
     state.leaks = await api(`/api/leaks/${encodeURIComponent(id)}`, { method: "DELETE" });
   } catch {
@@ -816,7 +923,7 @@ async function runEvent(request) {
     } else {
       // Stage 1: detection. Closest bulb blinks red, second yellow.
       state.alert = { primary: analysis.primary_sensor_id, secondary: analysis.secondary_sensor_id, phase: "detected" };
-      state.markers = { truth: null, estimate: analysis.estimated_location, calm: false };
+      state.markers = { truth: null, estimate: analysis.estimated_location, calm: false, pendingId: outcome.event_id };
       draw();
       renderDetected(outcome);
       await sleep(ANALYSIS_REVEAL_MS);
@@ -829,6 +936,7 @@ async function runEvent(request) {
         calm: verdict.kind !== "leak",
         eventId: outcome.event_id, // the active leak's id, so its markers go when it is repaired
       };
+      if (state.repairedIds.has(outcome.event_id)) clearEventMarkers(); // repaired while the AI was still working
       setNetwork(await api("/api/network")); // pick up sensors flagged as faulty
       renderReport(outcome);
       loadSummary(outcome);
@@ -938,6 +1046,7 @@ function showDraft() {
 }
 
 async function openEditor() {
+  showView("map");
   setAuto(false);
   $("#auto-toggle").checked = false;
   try {
@@ -1263,12 +1372,16 @@ function runAtPipe(pipe, event) {
 }
 
 async function main() {
+  setupTabs();
   setNetwork(await api("/api/network"));
   populateForm();
   $("#btn-random").addEventListener("click", () => runEvent({}));
   $("#btn-repair-all").addEventListener("click", async () => {
     state.leaks = await api("/api/leaks", { method: "DELETE" });
-    state.leakCount = -1;
+    for (const leak of state.leaks.active) state.repairedIds.add(leak.leak_id);
+    if (state.markers?.eventId) state.repairedIds.add(state.markers.eventId);
+    if (state.markers?.pendingId) state.repairedIds.add(state.markers.pendingId);
+    clearEventMarkers();
     loadLeaks();
   });
   loadLeaks();

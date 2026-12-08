@@ -253,3 +253,29 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .demand-bar.night { fill: #3b4a5a; }
 .demand-bar.now { fill: var(--water); }
 #demand-form output { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+
+/* Top status strip: building clock and active leaks, visible on every tab */
+.topbar { gap: 16px; flex-wrap: wrap; }
+.status-strip { display: flex; align-items: center; gap: 14px; flex: 1; justify-content: center; min-width: 0; }
+.clock-box { display: flex; flex-direction: column; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px; }
+.clock-box span { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.clock-box strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.leak-strip { display: flex; gap: 8px; flex-wrap: wrap; font-size: 0.85rem; max-width: 640px; }
+.leak-chip { background: rgba(248, 81, 73, 0.12); border: 1px solid var(--red); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+.leak-chip::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; animation: blink-red 1.4s ease-in-out infinite; }
+.leak-chip b { font-variant-numeric: tabular-nums; }
+
+/* Tabs */
+.tabs { display: flex; gap: 4px; padding: 10px 24px 0; border-bottom: 1px solid var(--line); }
+.tabs button { background: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; color: var(--muted); padding: 8px 16px; margin-bottom: -1px; font-size: 0.9rem; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { background: var(--card); border-color: var(--line); border-bottom: 1px solid var(--card); color: var(--text); font-weight: 600; }
+.tab-badge { background: var(--red); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 0.72rem; margin-left: 4px; }
+.tab-off { display: none !important; }
+body[data-view="sensors"] .layout { grid-template-columns: minmax(0, 1fr); }
+body[data-view="sensors"] .side { display: none; }
+body[data-view="water"] .live-grid, body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1fr); }
+body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); }
+
+/* How long each leak has been running, beside its dot */
+.leak-age { fill: var(--red); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; pointer-events: none; }
