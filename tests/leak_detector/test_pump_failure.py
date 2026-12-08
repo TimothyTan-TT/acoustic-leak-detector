@@ -5,6 +5,9 @@ from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.pipe_network import PipeNetwork
+from leak_detector.domain.pipe_spec import PipeSpec
+from leak_detector.domain.sensor_kind import SensorKind
+from leak_detector.domain.sensor_spec import SensorSpec
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
@@ -92,3 +95,41 @@ def test_no_water_flows_when_every_pump_has_failed(gateway: FakeAnalysisGateway)
     latest = service.telemetry().flow[-1]
     assert latest.supply_lpm == 0.0
     assert latest.metered_lpm == 0.0
+
+
+def two_zone_network() -> PipeNetwork:
+    layout = DemoBuildingFactory().create_layout()
+    sensors = [
+        *layout.sensors,
+        SensorSpec(sensor_id="HDR-C", label="Zone 2 header", x=1300, y=600),
+        SensorSpec(sensor_id="PUMP-3", label="Zone 2 duty", x=1255, y=680, kind=SensorKind.PUMP),
+        SensorSpec(sensor_id="PUMP-4", label="Zone 2 standby", x=1345, y=680, kind=SensorKind.PUMP, standby=True),
+        SensorSpec(sensor_id="L1-C", label="Level 1 riser C", x=1300, y=500),
+    ]
+    pipes = [
+        *layout.pipes,
+        PipeSpec(pipe_id="P-PUMP-3", label="p3", start_sensor_id="HDR-C", end_sensor_id="PUMP-3", length_m=2),
+        PipeSpec(pipe_id="P-PUMP-4", label="p4", start_sensor_id="HDR-C", end_sensor_id="PUMP-4", length_m=2),
+        PipeSpec(pipe_id="P-RISER-C1", label="rc", start_sensor_id="HDR-C", end_sensor_id="L1-C", length_m=15),
+    ]
+    return PipeNetwork.from_layout(layout.model_copy(update={"sensors": sensors, "pipes": pipes}))
+
+
+def test_each_pump_set_runs_its_own_pump() -> None:
+    network = two_zone_network()
+    assert network.pump_set("PUMP-1") == {"PUMP-1", "PUMP-2"}
+    assert network.pump_set("PUMP-4") == {"PUMP-3", "PUMP-4"}
+    network.set_duty_pump("PUMP-2")  # swapping zone 1 leaves zone 2 running
+    assert {p.sensor_id for p in network.pumps if not network.is_standby(p.sensor_id)} == {"PUMP-2", "PUMP-3"}
+
+
+def test_takeover_and_repair_stay_in_the_same_set() -> None:
+    network = two_zone_network()
+    assert network.fail_pump("PUMP-3") == "PUMP-4"
+    assert not network.is_standby("PUMP-1")
+    assert network.fail_pump("PUMP-4") is None  # zone 2 has no pump left; zone 1 still runs
+    assert network.duty_pump_id == "PUMP-1"
+    network.repair_pump("PUMP-3")
+    assert not network.is_standby("PUMP-3")  # nothing else ran in its set
+    network.repair_pump("PUMP-4")
+    assert network.is_standby("PUMP-4")

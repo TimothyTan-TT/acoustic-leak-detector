@@ -57,7 +57,7 @@ async function api(path, options = {}) {
     }
     throw new Error(detail);
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 function svg(tag, attrs = {}, parent = null) {
@@ -209,12 +209,27 @@ function drawBuilding(bandLayer, labelLayer) {
   });
   if (!source) return;
   // Pump room (around every pump) and the external mains supply entering it.
+  // One room per pump set (a building with a separate high zone has two); the mains enter the leftmost.
   const pumps = state.network.sensors.filter((s) => s.kind === "pump");
-  const room = pumps.length ? pumps : [source];
-  const x0 = Math.min(...room.map((s) => s.x)) - 18, x1 = Math.max(...room.map((s) => s.x)) + 18;
-  const y0 = Math.min(...room.map((s) => s.y)) - 18, y1 = Math.max(...room.map((s) => s.y)) + 18;
-  svg("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 6, class: "pump-room" }, bandLayer);
-  svg("text", { x: x1 + 8, y: y1 - 4, class: "pump-label" }, labelLayer).textContent = "Pump room";
+  const rooms = [];
+  for (const pump of pumps) {
+    const set = pumpSet(pump.sensor_id);
+    const room = rooms.find((r) => r.some((p) => set.has(p.sensor_id)));
+    if (room) room.push(pump);
+    else rooms.push([pump]);
+  }
+  if (!rooms.length) rooms.push([source]);
+  const boxes = rooms
+    .map((room) => ({
+      x0: Math.min(...room.map((s) => s.x)) - 18, x1: Math.max(...room.map((s) => s.x)) + 18,
+      y0: Math.min(...room.map((s) => s.y)) - 18, y1: Math.max(...room.map((s) => s.y)) + 18,
+    }))
+    .sort((a, b) => a.x0 - b.x0);
+  for (const b of boxes) {
+    svg("rect", { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 6, class: "pump-room" }, bandLayer);
+    svg("text", { x: b.x1 + 8, y: b.y1 - 4, class: "pump-label" }, labelLayer).textContent = "Pump room";
+  }
+  const { x0, y0, y1 } = boxes[0];
   const inY = (y0 + y1) / 2;
   const supplyX = Math.max(Math.min(left - 110, x0 - 160), 6);
   svg("line", { x1: supplyX, y1: inY, x2: x0, y2: inY, class: "pipe supply-pipe" }, bandLayer);
@@ -573,7 +588,7 @@ function draw() {
       event.stopPropagation();
       if (state.editing) onEditSensorClick(sensor);
       else if (failed) repairPump(sensor);
-      else if (pump && pumpCount() > 1) swapDuty(sensor);
+      else if (pump && pumpSet(sensor.sensor_id).size > 1) swapDuty(sensor);
       else cycleSensor(sensor);
     });
     bulb.addEventListener("pointerdown", (event) => startDrag(event, sensor));
@@ -614,6 +629,16 @@ function pumpCount() {
 }
 
 // Duty/standby: clicking a standby pump runs it; clicking the duty pump hands over to the next pump.
+// Pumps that work together: piped to each other or to the same header. Mirrors PipeNetwork.pump_set.
+function pumpSet(sensorId, net = state.network) {
+  const pumps = new Set(net.sensors.filter((s) => s.kind === "pump").map((s) => s.sensor_id));
+  const neighbours = (node) =>
+    net.pipes.filter((p) => p.start_sensor_id === node || p.end_sensor_id === node).map((p) => (p.start_sensor_id === node ? p.end_sensor_id : p.start_sensor_id));
+  const near = neighbours(sensorId);
+  const shared = near.filter((n) => !pumps.has(n)).flatMap(neighbours);
+  return new Set([sensorId, ...[...near, ...shared].filter((id) => pumps.has(id))]);
+}
+
 async function repairPump(sensor) {
   try {
     setNetwork(await api(`/api/pumps/${encodeURIComponent(sensor.sensor_id)}/repair`, { method: "POST" }));
@@ -624,7 +649,8 @@ async function repairPump(sensor) {
 }
 
 async function swapDuty(sensor) {
-  const pumps = state.network.sensors.filter((s) => s.kind === "pump" && !s.failed);
+  const group = pumpSet(sensor.sensor_id);
+  const pumps = state.network.sensors.filter((s) => group.has(s.sensor_id) && !s.failed);
   if (pumps.length < 2 && !sensor.standby) return;
   const next = sensor.standby ? sensor : pumps[(pumps.indexOf(sensor) + 1) % pumps.length];
   try {
@@ -869,7 +895,7 @@ function sensorAlerts() {
   const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal");
   if (fault.length) alerts.push({ level: "warn", text: `Sensor fault: ${fault.length > 2 ? `${fault.length} sensors` : ids(fault)}`, title: `${ids(fault)}. Check the clamp and wiring, then set it back to Listening on the Sensors tab.`, view: "sensors" });
   if (offline.length) alerts.push({ level: "warn", text: `Offline: ${offline.length > 2 ? `${offline.length} sensors` : ids(offline)}`, title: `${ids(offline)}. Pipes they watch may not be covered.`, view: "sensors" });
-  if (battery.length) alerts.push({ level: "info", text: `Low battery: ${battery.length > 2 ? `${battery.length} sensors` : ids(battery, (r) => ` (${Math.round(r.battery_pct)}%)`)}`, title: ids(battery, (r) => ` ${Math.round(r.battery_pct)}%`), view: "sensors" });
+  if (battery.length) alerts.push({ level: "info", text: `Low battery: ${battery.length > 2 ? `${battery.length} sensors` : ids(battery, (r) => ` (${Math.round(r.battery_pct)}%)`)}`, title: `${ids(battery, (r) => ` ${Math.round(r.battery_pct)}%`)}. Replace sets them back to 100%.`, view: "sensors", action: { label: "Replace battery", batteries: battery.map((r) => r.sensor_id) } });
   if (signal.length) alerts.push({ level: "info", text: `Weak signal: ${signal.length > 2 ? `${signal.length} sensors` : ids(signal)}`, title: ids(signal, (r) => ` ${Math.round(r.signal_dbm)} dBm`), view: "sensors" });
   return alerts;
 }
@@ -889,7 +915,17 @@ function renderAlertStrip() {
       chip.textContent = a.text;
       chip.title = a.title;
       chip.addEventListener("click", () => showView(a.view));
-      return chip;
+      if (!a.action) return chip;
+      const fix = document.createElement("button");
+      fix.type = "button";
+      fix.className = `alert-chip alert-action ${a.level}`;
+      fix.textContent = a.action.label;
+      fix.title = `Put a fresh battery in ${a.action.batteries.join(", ")}`;
+      fix.addEventListener("click", () => replaceBatteries(a.action.batteries));
+      const pair = document.createElement("span");
+      pair.className = "alert-pair";
+      pair.append(chip, fix);
+      return pair;
     }),
   );
   const badge = $("#tab-alerts");
@@ -1252,7 +1288,7 @@ const TOOL_HINTS = {
   sensor: "Click a pipe to put a sensor on it (the pipe is split in two and keeps its taps), or click an empty spot to add one; it is piped to the nearest sensor if that box is ticked.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
   tap: "Click a pipe to add a tap (named after its unit, e.g. #03-05). Drag a tap along its pipe to move it. Select a pipe to spread taps evenly along it.",
-  pump: "Click an empty spot to add a pump, then join it to the header or riser with Add pipe. The first pump runs; more pumps start on standby.",
+  pump: "Click an empty spot to add a pump header with a duty pump and a standby pump, already piped. Click again to add another standby pump to the header. Move, delete or select a pump to change it.",
   delete: "Click a sensor (and its pipes), a pipe (and its taps) or a tap to remove it.",
 };
 
@@ -1348,10 +1384,8 @@ function onCanvasClick(event) {
     if ($("#auto-join").checked) joinToNearest(id);
     state.selected = { kind: "sensor", id };
   } else if (state.tool === "pump") {
-    const { x, y } = svgPoint(event);
-    const id = nextId("PUMP-", new Set(state.draft.sensors.map((s) => s.sensor_id)));
-    const standby = state.draft.sensors.some((s) => s.kind === "pump");
-    state.draft.sensors.push({ sensor_id: id, label: standby ? `Standby pump ${id.slice(5)}` : `Duty pump ${id.slice(5)}`, x, y, kind: "pump", standby });
+    const point = snapPoint(svgPoint(event), event, null);
+    const id = state.draft.sensors.some((s) => s.sensor_id === "HDR") ? addPumpToHeader(point) : addPumpSet(point);
     state.selected = { kind: "sensor", id };
   } else {
     state.selected = null;
@@ -1395,6 +1429,42 @@ function onEditSensorClick(sensor) {
 function dropOrphanTaps() {
   const pipes = new Set(state.draft.pipes.map((p) => p.pipe_id));
   state.draft.taps = state.draft.taps.filter((t) => pipes.has(t.pipe_id));
+}
+
+// Pumps come as in the default building: a header (HDR) with a duty pump and a standby pump under it,
+// each piped to the header. With a header already there, each click adds one more standby pump to it.
+const PUMP_DROP = 80, PUMP_SPACING = 90;
+function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
+  const d = state.draft;
+  d.sensors.push({ sensor_id: header, label: header === "HDR" ? "Pump header" : `Pump header ${header.slice(4)}`, x, y });
+  if (join) joinToNearest(header);
+  const pipeIds = new Set(d.pipes.map((p) => p.pipe_id));
+  const taken = new Set(d.sensors.map((s) => s.sensor_id));
+  let first = null;
+  const running = d.sensors.some((s) => s.kind === "pump" && !s.standby); // a pump elsewhere already runs
+  for (const [i, dx] of [-PUMP_SPACING / 2, PUMP_SPACING / 2].entries()) {
+    const id = nextId("PUMP-", taken);
+    taken.add(id);
+    first ??= id;
+    const standby = (header === "HDR" && running) || i > 0; // a separate zone's set runs its own duty pump
+    d.sensors.push({ sensor_id: id, label: `${standby ? "Standby" : "Duty"} pump ${id.slice(5)}`, x: x + dx, y: y + PUMP_DROP, kind: "pump", standby });
+    d.pipes.push({ pipe_id: uniqueId(`P-${id}`, pipeIds), label: `${id} to header`, start_sensor_id: header, end_sensor_id: id, length_m: 2, material: "copper" });
+  }
+  return first;
+}
+
+function addPumpToHeader(point) {
+  const d = state.draft;
+  const header = d.sensors.find((s) => s.sensor_id === "HDR");
+  const pumps = d.sensors.filter((s) => s.kind === "pump");
+  const taken = new Set(d.sensors.map((s) => s.sensor_id));
+  const id = nextId("PUMP-", taken);
+  // Line it up with the other pumps when there are any; otherwise put it where it was clicked.
+  const x = pumps.length ? Math.max(...pumps.map((p) => p.x)) + PUMP_SPACING : point.x;
+  const y = pumps.length ? pumps[0].y : point.y;
+  d.sensors.push({ sensor_id: id, label: `${pumps.some((p) => !p.standby) ? "Standby" : "Duty"} pump ${id.slice(5)}`, x, y, kind: "pump", standby: pumps.some((p) => !p.standby) });
+  d.pipes.push({ pipe_id: uniqueId(`P-${id}`, new Set(d.pipes.map((p) => p.pipe_id))), label: `${id} to header`, start_sensor_id: header.sensor_id, end_sensor_id: id, length_m: 2, material: "copper" });
+  return id;
 }
 
 // Snap: line a sensor up with another sensor's row or column when it comes within a few pixels,
@@ -1466,8 +1536,34 @@ function startTapDrag(event, tap) {
 function startDrag(event, sensor) {
   if (!state.editing || state.tool !== "move") return;
   event.preventDefault();
-  state.drag = { id: sensor.sensor_id, moved: false };
+  state.drag = { id: sensor.sensor_id, moved: false, taps: pinnedTaps(sensor.sensor_id) };
   state.selected = { kind: "sensor", id: sensor.sensor_id };
+}
+
+// Taps on the pipes of a sensor being dragged stay where they are on the drawing, not where they are along the pipe,
+// so moving a sensor (e.g. one just put between two taps) doesn't drag the taps with it.
+function pinnedTaps(sensorId) {
+  const d = state.draft;
+  const at = (id) => d.sensors.find((s) => s.sensor_id === id);
+  const pipes = new Map(d.pipes.filter((p) => p.start_sensor_id === sensorId || p.end_sensor_id === sensorId).map((p) => [p.pipe_id, p]));
+  return d.taps
+    .filter((t) => pipes.has(t.pipe_id))
+    .map((t) => {
+      const pipe = pipes.get(t.pipe_id);
+      const a = at(pipe.start_sensor_id), b = at(pipe.end_sensor_id);
+      const f = t.position_fraction;
+      return { tap: t, pipe, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+    });
+}
+
+function keepTapsInPlace(pinned) {
+  const at = (id) => state.draft.sensors.find((s) => s.sensor_id === id);
+  for (const { tap, pipe, x, y } of pinned) {
+    const a = at(pipe.start_sensor_id), b = at(pipe.end_sensor_id);
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const t = ((x - a.x) * vx + (y - a.y) * vy) / Math.max(vx * vx + vy * vy, 1);
+    tap.position_fraction = Math.round(Math.min(Math.max(t, 0.05), 0.95) * 1000) / 1000;
+  }
 }
 
 function onDragMove(event) {
@@ -1485,6 +1581,7 @@ function onDragMove(event) {
   }
   const spec = state.draft.sensors.find((s) => s.sensor_id === state.drag.id);
   Object.assign(spec, snapPoint(svgPoint(event), event, spec));
+  keepTapsInPlace(state.drag.taps ?? []);
   state.drag.moved = true;
   showDraft();
 }
@@ -1703,14 +1800,24 @@ function riserSpot() {
   const rows = draftRows();
   const xs = rows.flatMap((r) => r.sensors.map((s) => s.x));
   if (!xs.length) return null;
-  const gap = Number($("#riser-gap").value);
+  const gap = Number($("#riser-gap").value) > 0 ? Number($("#riser-gap").value) : 100;
   const branches = $("#riser-branches").checked;
-  return Math.round(Math.max(...xs) + (gap > 0 ? gap : 100) + (branches ? WING_WEST : 0));
+  if ($("#riser-side").value === "left") return Math.round(Math.min(...xs) - gap - (branches ? WING_EAST : 0));
+  return Math.round(Math.max(...xs) + gap + (branches ? WING_WEST : 0));
+}
+
+// Make room on the left: move the whole building right so a new wing at x keeps its west branch on the drawing.
+function roomOnLeft(x, branches) {
+  const need = 60 + (branches ? WING_WEST : 0) - x;
+  if (need <= 0) return x;
+  for (const s of state.draft.sensors) s.x += need;
+  return x + need;
 }
 
 function showRiserSpot() {
   const x = riserSpot();
-  $("#riser-where").textContent = x === null ? "" : `The new riser goes at x = ${x}, clear of the existing wings.`;
+  const side = $("#riser-side").value === "left" ? "left of the first wing" : "right of the last wing";
+  $("#riser-where").textContent = x === null ? "" : `The new riser goes ${side} (x = ${x}), clear of the existing wings${x < 60 + WING_WEST ? "; the building shifts right to make room" : ""}.`;
 }
 
 function runFloorTool(work) {
@@ -1787,7 +1894,7 @@ function copyFloor(index, count) {
   }
 }
 
-function addRiser(x, withBranches) {
+function addRiser(x, withBranches, ownPumps = false) {
   const d = state.draft;
   const rows = draftRows();
   if (!rows.length) throw new Error("Add at least one floor first.");
@@ -1797,13 +1904,27 @@ function addRiser(x, withBranches) {
   const pipeIds = new Set(d.pipes.map((p) => p.pipe_id));
   const used = new Set(d.sensors.map((s) => s.sensor_id.match(/^L\d+-([A-Z])$/)?.[1]).filter(Boolean));
   const letter = [..."ABCDEFGHJKMNPQSTUVWXYZ"].find((c) => !used.has(c));
-  // Feed it from the pump header if there is one, else from the pump room.
-  const feed = d.sensors.find((s) => s.sensor_id === "HDR") ?? d.sensors.find((s) => s.kind === "pump" && !s.standby) ?? d.sensors.find((s) => s.sensor_id === "PUMP");
-  if (!feed) throw new Error("Add a pump first, so the riser has somewhere to draw water from.");
   const clear = (px, py) => !d.sensors.some((s) => Math.hypot(s.x - px, s.y - py) < 40);
   if (!rows.every((r) => clear(x, r.y))) throw new Error("Another sensor is in the way there. Pick a different x.");
-  let below = feed.sensor_id;
-  if (feed.sensor_id === "HDR" && clear(x, feed.y)) {
+  const mainHeader = d.sensors.find((s) => s.sensor_id === "HDR");
+  let below;
+  if (ownPumps) {
+    // A separate pressure zone: this riser gets its own header with a duty and a standby pump.
+    const headerY = mainHeader?.y ?? Math.max(...rows.map((r) => r.y)) + 110;
+    const header = uniqueId(`HDR-${letter}`, taken);
+    addPumpSet({ x, y: headerY }, header, false);
+    taken.add(header);
+    for (const s of d.sensors) taken.add(s.sensor_id);
+    for (const p of d.pipes) pipeIds.add(p.pipe_id);
+    below = header;
+  } else {
+    // Feed it from the pump header if there is one, else from the pump room.
+    const feed = mainHeader ?? d.sensors.find((s) => s.kind === "pump" && !s.standby) ?? d.sensors.find((s) => s.sensor_id === "PUMP");
+    if (!feed) throw new Error("Add a pump first, or tick \"Own pumps\", so the riser has somewhere to draw water from.");
+    below = feed.sensor_id;
+  }
+  const feed = d.sensors.find((s) => s.sensor_id === below);
+  if (!ownPumps && feed.sensor_id === "HDR" && clear(x, feed.y)) {
     // A base node beside the header, like the other wings, so the riser rises straight up from it.
     const base = uniqueId(`BASE-${letter}`, taken);
     d.sensors.push({ sensor_id: base, label: `Riser ${letter} base`, x, y: feed.y });
@@ -1994,11 +2115,14 @@ function setupEditor() {
     runFloorTool(() => {
       const gap = Number($("#riser-gap").value);
       if (!(gap >= 40 && gap <= 1000)) throw new Error("Set the gap from the last wing between 40 and 1000.");
-      addRiser(riserSpot(), $("#riser-branches").checked);
+      const branches = $("#riser-branches").checked;
+      const spot = riserSpot();
+      addRiser(spot === null ? null : roomOnLeft(spot, branches), branches, $("#riser-own-pumps").checked);
     }),
   );
   $("#riser-gap").addEventListener("input", showRiserSpot);
   $("#riser-branches").addEventListener("change", showRiserSpot);
+  $("#riser-side").addEventListener("change", showRiserSpot);
   $("#btn-copy-layout").addEventListener("click", copyLayout);
   $("#btn-import-layout").addEventListener("click", importLayout);
   for (const button of document.querySelectorAll("[data-tool]")) button.addEventListener("click", () => setTool(button.dataset.tool));
@@ -2207,13 +2331,16 @@ const HEALTH_CLASS = {
   fault: "state-fault",
 };
 
+const LOW_BATTERY_PCT = 20; // matches the simulator's low-battery threshold
+
 function renderHealth(readings) {
   $("#health-body").innerHTML = readings
     .map(
       (r) =>
         `<tr data-sensor="${esc(r.sensor_id)}"${r.sensor_id === state.healthPick ? ' class="picked"' : ""}>` +
         `<td><strong>${esc(r.sensor_id)}</strong>${r.health_manual ? '<span class="manual-mark" title="Battery or signal set by hand">✎ set</span>' : ""}</td>` +
-        `<td>${bar(r.battery_pct / 100, 0.4, 0.2, true)}<span class="muted small">${Math.round(r.battery_pct)}%</span></td>` +
+        `<td>${bar(r.battery_pct / 100, 0.4, 0.2, true)}<span class="muted small">${Math.round(r.battery_pct)}%</span>` +
+        `${r.battery_pct < LOW_BATTERY_PCT ? `<button type="button" class="small battery-swap" data-battery="${esc(r.sensor_id)}" title="Put in a fresh battery (100%)">Replace</button>` : ""}</td>` +
         `<td title="${Math.round(r.signal_dbm)} dBm">${signalBars(r.signal_dbm)}</td>` +
         `<td>${heardText(r.last_heard_s)}</td>` +
         `<td class="${HEALTH_CLASS[r.health] ?? ""}">${esc(r.health[0].toUpperCase() + r.health.slice(1))}</td></tr>`,
@@ -2226,6 +2353,11 @@ function renderHealth(readings) {
 function setupHealthEditor() {
   const form = $("#health-form");
   $("#health-body").addEventListener("click", (event) => {
+    const swap = event.target.closest("button[data-battery]");
+    if (swap) {
+      replaceBatteries([swap.dataset.battery]);
+      return;
+    }
     const row = event.target.closest("tr[data-sensor]");
     if (row) pickHealthSensor(row.dataset.sensor);
   });
@@ -2248,7 +2380,16 @@ function setupHealthEditor() {
     });
   });
   $("#health-auto").addEventListener("click", () => resetHealth(form.elements.sensor_id.value));
+  $("#health-battery").addEventListener("click", () => replaceBatteries([form.elements.sensor_id.value]));
   $("#health-all-auto").addEventListener("click", () => resetHealth(null));
+}
+
+// A fresh battery: back to 100% and drains on its own again (a hand-set battery level is dropped, the signal setting stays).
+async function replaceBatteries(sensorIds) {
+  await healthCall(async () => {
+    for (const id of sensorIds) await api(`/api/sensors/${encodeURIComponent(id)}/battery`, { method: "POST" });
+  });
+  if (sensorIds.includes(state.healthPick)) $("#health-form").elements.battery_pct.value = "";
 }
 
 async function resetHealth(sensorId) {

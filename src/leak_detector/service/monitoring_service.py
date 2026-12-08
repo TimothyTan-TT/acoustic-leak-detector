@@ -175,6 +175,11 @@ class MonitoringService:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.set_sensor_health(sensor_id, override)
 
+    def replace_battery(self, sensor_id: str) -> None:
+        with self._lock:
+            self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
+            self._telemetry.replace_battery(sensor_id)
+
     def clear_sensor_health(self) -> None:
         with self._lock:
             self._telemetry.clear_sensor_health()
