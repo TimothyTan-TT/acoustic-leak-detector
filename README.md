@@ -53,6 +53,14 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
 
 Needs Python 3.12 or newer (`python --version`).
 
+The repository is private, so sign in to GitHub before cloning: run `gh auth login`
+(GitHub CLI) or use GitHub Desktop, then:
+
+```bash
+git clone https://github.com/TimothyTan-TT/acoustic-leak-detector.git
+cd acoustic-leak-detector
+```
+
 macOS / Linux:
 
 ```bash
@@ -63,28 +71,22 @@ leak-analysis-train          # optional: trains the model up front (otherwise on
 leak-detector                # open http://127.0.0.1:8000
 ```
 
-Windows, Command Prompt (`cmd`):
-
-```bat
-py -3.12 -m venv .venv
-.venv\Scripts\activate.bat
-pip install -e ".[dev]"
-leak-analysis-train
-leak-detector
-```
-
-Windows, PowerShell:
+Windows (Command Prompt or PowerShell). This calls the venv's programs directly, so there
+is no activation step and no need to change PowerShell's execution policy:
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-leak-analysis-train
-leak-detector
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\leak-analysis-train
+.venv\Scripts\leak-detector
 ```
 
-If PowerShell refuses to run `Activate.ps1`, run
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or use the cmd steps.
+Then open http://127.0.0.1:8000. If `py` is not found, use `python -m venv .venv` (check
+`python --version` shows 3.12 or newer).
+
+Avoid keeping the project in a OneDrive (or Dropbox) folder: syncing can lock files in
+`.venv` and cause permission errors. Pause syncing or move the folder, for example to
+`C:\dev\acoustic-leak-detector`.
 
 Using Anaconda or Miniconda instead of a venv: skip the venv lines and install into a
 conda env (a venv created from inside an active conda env is a common source of errors):
@@ -98,12 +100,13 @@ leak-detector
 
 Troubleshooting:
 
-- `source` is not a Windows command; use the activation line for your shell above.
+- `source` is not a Windows command; use the Windows steps above.
 - `Permission denied ... .venv\Scripts\python.exe`: a `.venv` from an earlier attempt is
   still in use (an open terminal, VS Code or antivirus). Close those, delete the `.venv`
   folder (`rmdir /s /q .venv` in cmd), run `conda deactivate` if a conda env is active, and
   create the venv again. Or use the conda steps above.
-- `leak-detector` not found: the environment is not active, or run `python -m leak_detector`.
+- `leak-detector` not found: run it as `.venv\Scripts\leak-detector` (Windows) or activate
+  the environment first; `.venv\Scripts\python -m leak_detector` also works.
 
 Set `ANTHROPIC_API_KEY` for Claude-written summaries (`set ANTHROPIC_API_KEY=...` in cmd,
 `$env:ANTHROPIC_API_KEY="..."` in PowerShell, `export ANTHROPIC_API_KEY=...` elsewhere).
