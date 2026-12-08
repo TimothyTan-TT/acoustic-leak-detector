@@ -112,7 +112,10 @@ def test_back_to_automatic_restores_the_drifting_values(client: TestClient) -> N
     client.put(f"/api/sensors/{sensor_id}/health", json={"battery_pct": 3})
     assert battery() == 3.0
     client.put(f"/api/sensors/{sensor_id}/health", json={})
-    assert battery() == pytest.approx(automatic, abs=0.1)
+    # The automatic level keeps draining by a hair on every read and is rounded to 0.1, so it can land
+    # one rounding step lower than before (and 48.9 - 48.8 is a touch over 0.1 in floating point).
+    assert battery() == pytest.approx(automatic, abs=0.15)
+    assert battery() <= automatic
 
 
 def test_replace_battery_resets_to_full_and_drops_a_hand_set_level(client: TestClient) -> None:

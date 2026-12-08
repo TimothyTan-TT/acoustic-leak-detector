@@ -165,3 +165,43 @@ def test_random_pump_failures_reach_every_zone() -> None:
     request = SimulationRequest(event_type=EventType.PUMP_FAILURE)
     failed = {planner.plan(request, network).pump_id for _ in range(30)}
     assert failed == {"PUMP-1", "PUMP-3"}
+
+
+def test_a_layout_edit_never_restarts_a_broken_pump(gateway: FakeAnalysisGateway) -> None:
+    service = MonitoringService(DemoBuildingFactory().create(), ScenarioPlanner(random.Random(1)), gateway)
+    service.network.fail_pump("PUMP-1")
+    service.network.fail_pump("PUMP-2")
+    service.replace_layout(service.layout())
+    assert service.network.running_pump_ids == []
+    assert service.network.duty_pump_id is None
+    service.network.repair_pump("PUMP-2")
+    assert service.network.running_pump_ids == ["PUMP-2"]
+
+
+def test_a_layout_edit_hands_a_broken_running_pump_over_to_its_standby(gateway: FakeAnalysisGateway) -> None:
+    service = MonitoringService(DemoBuildingFactory().create(), ScenarioPlanner(random.Random(1)), gateway)
+    service.network.fail_pump("PUMP-1")
+    layout = service.layout()
+    # The editor sends the broken pump back as the one running (it only knows about duty and standby).
+    sensors = [s.model_copy(update={"standby": s.sensor_id == "PUMP-2"}) for s in layout.sensors]
+    service.replace_layout(layout.model_copy(update={"sensors": sensors}))
+    assert service.network.running_pump_ids == ["PUMP-2"]
+
+
+def test_water_does_not_flow_on_through_a_stopped_pump() -> None:
+    layout = DemoBuildingFactory().create_layout()
+    sensors = [
+        *layout.sensors,
+        SensorSpec(sensor_id="BOOST", label="Booster", x=900, y=600, kind=SensorKind.PUMP),
+        SensorSpec(sensor_id="TANK", label="Roof tank", x=900, y=500),
+    ]
+    pipes = [
+        *layout.pipes,
+        PipeSpec(pipe_id="P-BOOST-IN", label="in", start_sensor_id="L1-A", end_sensor_id="BOOST", length_m=2),
+        PipeSpec(pipe_id="P-BOOST-OUT", label="out", start_sensor_id="BOOST", end_sensor_id="TANK", length_m=5),
+    ]
+    network = PipeNetwork.from_layout(layout.model_copy(update={"sensors": sensors, "pipes": pipes}))
+    assert network.pump_set("BOOST") == {"BOOST"}  # a booster on its own, not part of the main pump set
+    assert "TANK" not in network.dry_sensor_ids()
+    network.fail_pump("BOOST")
+    assert "TANK" in network.dry_sensor_ids()
