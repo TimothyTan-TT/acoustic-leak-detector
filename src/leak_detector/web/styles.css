@@ -236,3 +236,4 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .flow-label { fill: var(--water); font-size: 12px; font-weight: 700; }
 .tap-swatch { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #6c7886; display: inline-block; }
 .tap-swatch.open { background: var(--water); border-color: var(--water); }
+.legend { flex-wrap: wrap; row-gap: 6px; } .legend li { white-space: nowrap; }
