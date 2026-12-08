@@ -23,6 +23,7 @@
         </form>
       </div>
       <div class="leak-strip" id="leak-strip"><span class="muted">No active leaks</span></div>
+      <div class="alert-strip" id="alert-strip" aria-label="Sensor and pump alerts"></div>
     </div>
     <div class="model-info" id="model-info">Loading model…</div>
   </header>
@@ -30,7 +31,7 @@
   <nav class="tabs" role="tablist" aria-label="Dashboard sections">
     <button type="button" role="tab" data-view="map">Building map <span class="tab-badge" id="tab-leaks" hidden></span></button>
     <button type="button" role="tab" data-view="water">Water use</button>
-    <button type="button" role="tab" data-view="sensors">Sensors</button>
+    <button type="button" role="tab" data-view="sensors">Sensors <span class="tab-badge warn" id="tab-alerts" hidden></span></button>
     <button type="button" role="tab" data-view="events">Events &amp; AI</button>
   </nav>
 
@@ -44,7 +45,7 @@
           <li><span class="dot red"></span>Closest sensor</li>
           <li><span class="dot yellow"></span>Second sensor</li>
           <li><span class="dot offline"></span>Offline</li>
-          <li><span class="dot ok pump-dot"></span>Pump (dashed = standby; click to swap)</li>
+          <li><span class="dot ok pump-dot"></span>Pump (dashed = standby; click to swap; ✕ = failed, click to repair)</li>
           <li><span class="dot fault"></span>Sensor fault</li>
           <li><span class="dot leak"></span>Active leak (click to repair)</li>
           <li><span class="diamond"></span>AI estimate</li>
@@ -279,6 +280,7 @@
                 <option value="lightning">Lightning strike (loud, false alarm)</option>
                 <option value="earthquake">Earthquake (loud; a strong one cracks pipes)</option>
                 <option value="sensor_fault">Sensor fault</option>
+                <option value="pump_failure">Pump failure (the running pump breaks)</option>
               </select>
             </label>
             <label>Tap

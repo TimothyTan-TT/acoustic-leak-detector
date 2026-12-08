@@ -12,3 +12,4 @@ class SensorView(BaseModel):
     status: SensorStatus
     kind: SensorKind = SensorKind.SENSOR
     standby: bool = False
+    failed: bool = False

@@ -84,12 +84,18 @@ const TAP_STUB = 16;
 function supplyIds() {
   const sensors = state.network.sensors;
   const pumps = sensors.filter((s) => s.kind === "pump");
-  const duty = pumps.filter((s) => !s.standby);
+  const duty = pumps.filter((s) => !s.standby && !s.failed);
   if (duty.length) return duty.map((s) => s.sensor_id);
   if (pumps.length) return [pumps[0].sensor_id];
   if (sensors.some((s) => s.sensor_id === "PUMP")) return ["PUMP"];
   const low = sensors.reduce((lowest, s) => (s.y > lowest.y ? s : lowest), sensors[0]);
   return low ? [low.sensor_id] : [];
+}
+
+// Every pump has failed: the building has no water supply (pressures read 0 bar).
+function noSupply() {
+  const pumps = state.network.sensors.filter((s) => s.kind === "pump");
+  return !state.editing && pumps.length > 0 && pumps.every((s) => s.standby || s.failed);
 }
 
 function supplySensorId() {
@@ -177,6 +183,7 @@ function floorPressures(rows) {
   };
   const heights = rows.map((r) => Math.min(...r.sensors.map((s) => heightOf(s.sensor_id))));
   const top = Math.max(...heights);
+  if (noSupply()) return heights.map(() => 0);
   return heights.map((h) => 0.7 + 0.0981 * (top - h));
 }
 
@@ -497,16 +504,20 @@ function draw() {
   drawWater(waterLayer, labelLayer);
 
   if (state.markers && !state.editing) {
-    const { estimate, truth, calm } = state.markers;
+    const { estimate, truth, calm, tapId } = state.markers;
+    // A tap event is drawn on the tap, below its pipe: move both markers down the tap's stub to match.
+    const tap = tapId ? state.taps.find((t) => t.tap_id === tapId) : null;
+    const stub = tap ? tapPoint(tap) : null;
+    const shift = (p) => (p && stub ? { x: p.x + stub.dx + (stub.dx ? 4 : 0), y: p.y + stub.dy + (stub.dy ? 4 : 0) } : p);
     if (truth) {
-      const p = pointOn(truth);
+      const p = tap ? tapCenter(tap) : pointOn(truth);
       if (p) {
       const ring = svg("circle", { cx: p.x, cy: p.y, r: 9, class: "marker-truth" }, markerLayer);
       svg("title", {}, ring).textContent = "Simulated source (ground truth)";
       }
     }
     if (estimate && pointOn(estimate)) {
-      const p = pointOn(estimate);
+      const p = shift(pointOn(estimate));
       const size = 11; // an outline larger than the leak dot, so the dot inside stays visible
       const g = svg("g", { class: `marker-estimate${calm ? " calm" : ""}` }, markerLayer);
       svg("polygon", { points: `${p.x},${p.y - size} ${p.x + size},${p.y} ${p.x},${p.y + size} ${p.x - size},${p.y}` }, g);
@@ -541,17 +552,21 @@ function draw() {
   }
   for (const sensor of state.network.sensors) {
     const pump = sensor.kind === "pump";
-    const pumpClass = pump ? ` pump${sensor.standby ? " standby" : ""}` : "";
+    const failed = pump && sensor.failed && !state.editing;
+    const pumpClass = pump ? ` pump${sensor.standby ? " standby" : ""}${failed ? " failed" : ""}` : "";
     const bulb = svg("circle", { cx: sensor.x, cy: sensor.y, r: BULB_RADIUS, class: `bulb ${state.editing ? editBulbClass(sensor) : bulbClass(sensor)}${pumpClass}` }, bulbLayer);
     svg("title", {}, bulb).textContent = state.editing
       ? `${sensor.label} (${sensor.sensor_id})${pump ? (sensor.standby ? " · standby pump" : " · duty pump") : ""}`
+      : failed
+      ? `${sensor.label} (${sensor.sensor_id}) · FAILED. Click to repair it; it comes back on standby (or runs, if no other pump is running).`
       : pump && pumpCount() > 1
       ? `${sensor.label} (${sensor.sensor_id}) · ${sensor.standby ? "standby" : "on duty"}. Click to ${sensor.standby ? "run this pump instead" : "switch to the next pump"}. Set its sensor's state on the Sensors tab.`
       : `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
-    if (pump) svg("text", { x: sensor.x, y: sensor.y + 4, "text-anchor": "middle", class: "pump-mark" }, bulbLayer).textContent = "P";
+    if (pump) svg("text", { x: sensor.x, y: sensor.y + 4, "text-anchor": "middle", class: "pump-mark" }, bulbLayer).textContent = failed ? "✕" : "P";
     bulb.addEventListener("click", (event) => {
       event.stopPropagation();
       if (state.editing) onEditSensorClick(sensor);
+      else if (failed) repairPump(sensor);
       else if (pump && pumpCount() > 1) swapDuty(sensor);
       else cycleSensor(sensor);
     });
@@ -593,8 +608,18 @@ function pumpCount() {
 }
 
 // Duty/standby: clicking a standby pump runs it; clicking the duty pump hands over to the next pump.
+async function repairPump(sensor) {
+  try {
+    setNetwork(await api(`/api/pumps/${encodeURIComponent(sensor.sensor_id)}/repair`, { method: "POST" }));
+    renderAlertStrip();
+  } catch (error) {
+    alertInPanel(`Could not repair the pump: ${error.message}`);
+  }
+}
+
 async function swapDuty(sensor) {
-  const pumps = state.network.sensors.filter((s) => s.kind === "pump");
+  const pumps = state.network.sensors.filter((s) => s.kind === "pump" && !s.failed);
+  if (pumps.length < 2 && !sensor.standby) return;
   const next = sensor.standby ? sensor : pumps[(pumps.indexOf(sensor) + 1) % pumps.length];
   try {
     setNetwork(await api(`/api/pumps/${encodeURIComponent(next.sensor_id)}/duty`, { method: "PUT" }));
@@ -626,6 +651,10 @@ function percent(value) {
 
 function verdictOf(outcome) {
   const analysis = outcome.analysis;
+  if (outcome.pump_failure) {
+    const p = outcome.pump_failure;
+    return { kind: "pump", text: p.takeover_pump_id ? `Pump failed · ${p.takeover_pump_id} took over` : `Pump ${p.failed_pump_id} failed` };
+  }
   if (!analysis) return { kind: "unheard", text: "Not detected" };
   if (analysis.is_leak) return { kind: "leak", text: `Leak: ${pretty(analysis.label)}` };
   if (analysis.sensor_faults.length > 0 && !analysis.is_leak) {
@@ -639,6 +668,7 @@ function verdictOf(outcome) {
 function expectedKind(eventType) {
   if (eventType === "leak") return "leak";
   if (eventType === "sensor_fault") return "fault";
+  if (eventType === "pump_failure") return "pump";
   return "false-alarm";
 }
 
@@ -693,8 +723,16 @@ function renderReport(outcome) {
   const scenario = outcome.scenario;
   const analysis = outcome.analysis;
 
-  const simulated = `${pretty(scenario.event_type)}${scenario.tap_id ? " at a tap" : ""}${scenario.event_type === "sensor_fault" ? "" : ` at intensity ${scenario.intensity.toFixed(2)}`}${scenario.fault_kind ? ` + ${pretty(scenario.fault_kind)} on ${scenario.faulty_sensor_id}` : ""}`;
+  const simulated = `${pretty(scenario.event_type)}${scenario.tap_id ? " at a tap" : ""}${["sensor_fault", "pump_failure"].includes(scenario.event_type) ? "" : ` at intensity ${scenario.intensity.toFixed(2)}`}${scenario.fault_kind ? ` + ${pretty(scenario.fault_kind)} on ${scenario.faulty_sensor_id}` : ""}`;
 
+  if (outcome.pump_failure) {
+    const p = outcome.pump_failure;
+    report.innerHTML = `<div class="banner pump-failed">${esc(verdict.text)}<small>${esc(outcome.note ?? "")}</small></div>
+      <dl class="facts"><dt>Failed pump</dt><dd>${esc(sensorName(p.failed_pump_id))}</dd>
+      <dt>Now running</dt><dd>${esc(p.takeover_pump_id ? sensorName(p.takeover_pump_id) : state.network.sensors.find((s) => s.kind === "pump" && !s.standby && !s.failed)?.sensor_id ?? "No pump: no water supply")}</dd>
+      <dt>Next step</dt><dd>Send a technician to the pump room. Click the failed pump (✕) on the map once it is repaired.</dd></dl>`;
+    return;
+  }
   if (!analysis) {
     report.innerHTML = `<div class="banner unheard">${verdict.text}<small>${esc(outcome.note ?? "")}</small></div>
       <dl class="facts"><dt>Simulated</dt><dd>${simulated}</dd><dt>Where</dt><dd>${describeLocation(scenario.location, scenario.tap_id)}</dd></dl>${crackNote(outcome)}`;
@@ -806,6 +844,52 @@ function durationText(minutes) {
 
 function leakAgeText(leak) {
   return `⏱ ${durationText(leakMinutes(leak))}`;
+}
+
+// Sensor and pump problems in the top bar, so they are seen on every tab, not only on the Sensors tab.
+function sensorAlerts() {
+  const alerts = [];
+  const readings = state.telemetry?.readings ?? [];
+  const group = (health) => readings.filter((r) => r.health === health);
+  const ids = (list, extra = () => "") => list.map((r) => `${r.sensor_id}${extra(r)}`).join(", ");
+  const pumps = (state.network?.sensors ?? []).filter((s) => s.kind === "pump");
+  const failed = pumps.filter((p) => p.failed);
+  if (failed.length && noSupply()) {
+    alerts.push({ level: "critical", text: "No water supply: every pump has failed", title: `Failed: ${failed.map((p) => p.sensor_id).join(", ")}. Click a failed pump (✕) on the map to repair it.`, view: "map" });
+  } else if (failed.length) {
+    const running = pumps.find((p) => !p.standby && !p.failed);
+    alerts.push({ level: "critical", text: `Pump ${failed.map((p) => p.sensor_id).join(", ")} failed${running ? ` · ${running.sensor_id} running` : ""}`, title: "No standby left if the running pump fails too. Click the failed pump (✕) on the map to repair it.", view: "map" });
+  }
+  const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal");
+  if (fault.length) alerts.push({ level: "warn", text: `Sensor fault: ${fault.length > 2 ? `${fault.length} sensors` : ids(fault)}`, title: `${ids(fault)}. Check the clamp and wiring, then set it back to Listening on the Sensors tab.`, view: "sensors" });
+  if (offline.length) alerts.push({ level: "warn", text: `Offline: ${offline.length > 2 ? `${offline.length} sensors` : ids(offline)}`, title: `${ids(offline)}. Pipes they watch may not be covered.`, view: "sensors" });
+  if (battery.length) alerts.push({ level: "info", text: `Low battery: ${battery.length > 2 ? `${battery.length} sensors` : ids(battery, (r) => ` (${Math.round(r.battery_pct)}%)`)}`, title: ids(battery, (r) => ` ${Math.round(r.battery_pct)}%`), view: "sensors" });
+  if (signal.length) alerts.push({ level: "info", text: `Weak signal: ${signal.length > 2 ? `${signal.length} sensors` : ids(signal)}`, title: ids(signal, (r) => ` ${Math.round(r.signal_dbm)} dBm`), view: "sensors" });
+  return alerts;
+}
+
+function renderAlertStrip() {
+  const strip = $("#alert-strip");
+  if (!strip) return;
+  const alerts = sensorAlerts();
+  const key = JSON.stringify(alerts);
+  if (strip.dataset.key === key) return; // unchanged: keep the buttons (and any hover) as they are
+  strip.dataset.key = key;
+  strip.replaceChildren(
+    ...alerts.map((a) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `alert-chip ${a.level}`;
+      chip.textContent = a.text;
+      chip.title = a.title;
+      chip.addEventListener("click", () => showView(a.view));
+      return chip;
+    }),
+  );
+  const badge = $("#tab-alerts");
+  const count = alerts.filter((a) => a.view === "sensors").length;
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
 }
 
 // Active leaks in the top strip, with how long each has run, so they stay in view on every tab.
@@ -1004,7 +1088,7 @@ function addLogRow(outcome) {
       : "–";
     const row = document.createElement("tr");
     row.innerHTML = `<td>${new Date(item.created_at).toLocaleTimeString()}</td>
-      <td>${pretty(item.scenario.event_type)}${item.scenario.tap_id ? " at tap" : ""}${item.scenario.event_type === "sensor_fault" ? "" : ` · ${item.scenario.intensity.toFixed(2)}`}${item.caused_leak_ids?.length ? ` · cracked ${item.caused_leak_ids.length}` : ""}</td>
+      <td>${pretty(item.scenario.event_type)}${item.scenario.tap_id ? " at tap" : ""}${["sensor_fault", "pump_failure"].includes(item.scenario.event_type) ? "" : ` · ${item.scenario.intensity.toFixed(2)}`}${item.caused_leak_ids?.length ? ` · cracked ${item.caused_leak_ids.length}` : ""}</td>
       <td><span class="tag ${verdict.kind}${correct ? "" : " wrong"}" title="${correct ? "Matches the simulation" : "Does not match the simulation"}">${verdict.text}${item.work_order ? ` · ${item.work_order}` : ""}</span></td>
       <td>${confidence}</td><td>${loud}</td><td>${sensors}</td><td>${error}</td>`;
     body.appendChild(row);
@@ -1013,6 +1097,11 @@ function addLogRow(outcome) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Where the simulated sound came from. A sensor fault makes no sound anywhere, so it has no ring.
+function soundSource(outcome) {
+  return outcome.scenario.event_type === "sensor_fault" ? null : outcome.scenario.location;
 }
 
 async function runEvent(request) {
@@ -1025,15 +1114,22 @@ async function runEvent(request) {
     await loadLeaks(); // before the report, which names any pipes an earthquake cracked
     const analysis = outcome.analysis;
     state.activePipeIds = new Set([outcome.scenario.location.pipe_id]);
-    if (!analysis) {
+    if (outcome.pump_failure) {
       state.alert = null;
-      state.markers = { truth: outcome.scenario.location, estimate: null, calm: true };
+      state.markers = null;
+      state.activePipeIds = new Set();
+      setNetwork(await api("/api/network"));
+      renderAlertStrip();
+      renderReport(outcome);
+    } else if (!analysis) {
+      state.alert = null;
+      state.markers = { truth: soundSource(outcome), estimate: null, calm: true, tapId: outcome.scenario.tap_id };
       draw();
       renderReport(outcome);
     } else {
       // Stage 1: detection. Closest bulb blinks red, second yellow.
       state.alert = { primary: analysis.primary_sensor_id, secondary: analysis.secondary_sensor_id, phase: "detected" };
-      state.markers = { truth: null, estimate: analysis.estimated_location, calm: false, pendingId: outcome.event_id };
+      state.markers = { truth: null, estimate: analysis.estimated_location, calm: false, pendingId: outcome.event_id, tapId: outcome.scenario.tap_id };
       draw();
       renderDetected(outcome);
       await sleep(ANALYSIS_REVEAL_MS);
@@ -1041,10 +1137,11 @@ async function runEvent(request) {
       const verdict = verdictOf(outcome);
       if (state.alert) state.alert.phase = verdict.kind === "leak" ? "leak" : "calm";
       state.markers = {
-        truth: outcome.scenario.location,
-        estimate: analysis.estimated_location,
+        truth: soundSource(outcome),
+        estimate: verdict.kind === "fault" ? null : analysis.estimated_location, // a faulty sensor locates nothing
         calm: verdict.kind !== "leak",
         eventId: outcome.event_id, // the active leak's id, so its markers go when it is repaired
+        tapId: outcome.scenario.tap_id,
         causedIds: outcome.caused_leak_ids ?? [], // pipes an earthquake cracked
       };
       if (state.repairedIds.has(outcome.event_id)) clearEventMarkers(); // repaired while the AI was still working
@@ -1084,6 +1181,7 @@ function readConfiguredRequest() {
     delete request.position_fraction;
   }
   if (request.event_type === "sensor_fault") delete request.intensity;
+  if (request.event_type === "pump_failure") return { event_type: "pump_failure" }; // the running pump breaks
   return request;
 }
 
@@ -1804,7 +1902,7 @@ function runAtTap(tap) {
   delete request.position_fraction;
   delete request.faulty_sensor_id;
   request.tap_id = tap.tap_id;
-  if (!request.event_type || request.event_type === "sensor_fault") request.event_type = "leak";
+  if (!request.event_type || ["sensor_fault", "pump_failure"].includes(request.event_type)) request.event_type = "leak";
   runEvent(request);
 }
 
@@ -1817,6 +1915,7 @@ function runAtPipe(pipe, event) {
   const dy = b.y - a.y;
   const t = Math.min(0.98, Math.max(0.02, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   const request = readConfiguredRequest();
+  if (request.event_type === "pump_failure") request.event_type = "leak"; // a pipe can't have a pump failure
   delete request.tap_id; // clicking a pipe places the event on the pipe
   request.pipe_id = pipe.pipe_id;
   request.position_fraction = Math.round(t * 1000) / 1000;
@@ -1881,6 +1980,7 @@ async function loadTelemetry() {
   renderFeed(state.telemetry.readings);
   renderHealth(state.telemetry.readings);
   if (state.network) fillHealthSensors();
+  renderAlertStrip();
 }
 
 function renderFlowChart(telemetry) {

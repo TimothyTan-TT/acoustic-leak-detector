@@ -23,6 +23,8 @@ def test_random_plans_are_valid_and_varied(network: PipeNetwork) -> None:
             assert plan.faulty_sensor_id is not None
             assert plan.fault_kind is not None
             assert plan.intensity == 0.0
+        elif plan.event_type is EventType.PUMP_FAILURE:
+            assert plan.pump_id == network.duty_pump_id
         else:
             assert 0.1 <= plan.intensity <= 1.0
 

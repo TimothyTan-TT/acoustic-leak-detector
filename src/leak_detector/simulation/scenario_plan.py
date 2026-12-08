@@ -21,3 +21,5 @@ class ScenarioPlan(BaseModel):
     background: tuple[BackgroundNoise, ...] = ()
     tap_id: str | None = None
     """The tap the event happens at, when it is at a tap rather than along the pipe."""
+    pump_id: str | None = None
+    """For a pump failure: the pump that broke."""

@@ -15,6 +15,7 @@ from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
+from leak_detector.service.pump_failure import PumpFailure
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.event_type import EventType
@@ -81,7 +82,9 @@ class MonitoringService:
             plan = self._planner.plan(request, self._network)
             run = self._network.run_for(plan.location)
             event_id = uuid.uuid4().hex[:12]
-            if run is None:
+            if plan.event_type is EventType.PUMP_FAILURE:
+                outcome = self._pump_failure(event_id, plan)
+            elif run is None:
                 outcome = self._unheard(event_id, plan)
             else:
                 self._check_fault_target(plan, run)
@@ -180,6 +183,10 @@ class MonitoringService:
         with self._lock:
             self._network.set_duty_pump(sensor_id)
 
+    def repair_pump(self, sensor_id: str) -> None:
+        with self._lock:
+            self._network.repair_pump(sensor_id)
+
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
         with self._lock:
             self._network.set_tap_state(tap_id, state)
@@ -206,6 +213,26 @@ class MonitoringService:
             analysis=analysis,
             location_error_m=error,
             work_order=work_order,
+        )
+
+    def _pump_failure(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:
+        assert plan.pump_id is not None  # the planner always names the pump
+        takeover = self._network.fail_pump(plan.pump_id)
+        if takeover is not None:
+            note = f"Pump {plan.pump_id} failed. Standby pump {takeover} took over, so water supply continues."
+        elif self._network.duty_pump_id is not None:
+            note = f"Standby pump {plan.pump_id} failed. The running pump is unaffected, but there is no backup."
+        else:
+            note = f"Pump {plan.pump_id} failed and no working pump is left: the building has no water supply."
+        return SimulationOutcome(
+            event_id=event_id,
+            created_at=datetime.now(UTC),
+            scenario=plan,
+            listening_sensor_ids=[],
+            analysis=None,
+            location_error_m=None,
+            note=note,
+            pump_failure=PumpFailure(failed_pump_id=plan.pump_id, takeover_pump_id=takeover),
         )
 
     def _unheard(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:

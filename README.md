@@ -28,6 +28,11 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
 - **Risers and pumps**: the default building is a 4-storey block with two risers (wings A and B)
   fed from a pump header, and a duty/standby pump pair, as is usual in Singapore blocks. Click a
   pump to swap which one runs; water flow and floor pressures follow the duty pump.
+- **Alerts and pump failures**: the top bar shows sensor faults, offline sensors, low battery
+  (below 20%) and weak signal (below -85 dBm) on every tab, with a count on the *Sensors* tab.
+  A *Pump failure* event (in random and auto events, about 1 in 25, or under *Configure*) breaks
+  the running pump: the standby pump takes over and an alert fires; if no working pump is left
+  the building has no water (0 bar, no flow). Click a failed pump (✕) to repair it.
 - **Controls**: click the building clock to set any time of day (flow history and the night-flow
   check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
   leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
@@ -180,6 +185,7 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/model` | Classifier type and validation accuracy |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
 | PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps on standby |
+| POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
 | POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |

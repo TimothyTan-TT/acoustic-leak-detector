@@ -18,6 +18,8 @@ class SimulationRequest(BaseModel):
     position_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
     intensity: float | None = Field(default=None, ge=0.0, le=1.0)
     faulty_sensor_id: str | None = None
+    pump_id: str | None = None
+    """For a pump failure: the pump that breaks. None breaks the pump that is running."""
     fault_kind: FaultKind | None = None
     material: PipeMaterial | None = None
     """Override the pipe's own material for this event. None uses the material the pipe is built from."""
