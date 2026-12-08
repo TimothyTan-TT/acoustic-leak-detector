@@ -41,16 +41,6 @@ class ApiRouterFactory:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
             return NetworkView.of(service.network)
 
-        @router.put("/pumps/{sensor_id}/duty")
-        def put_duty_pump(sensor_id: str) -> NetworkView:
-            try:
-                service.set_duty_pump(sensor_id)
-            except KeyError as error:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
-            except ValueError as error:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
-            return NetworkView.of(service.network)
-
         @router.put("/taps/{tap_id}/state")
         def put_tap_state(tap_id: str, update: TapStateUpdate) -> NetworkView:
             try:
@@ -109,12 +99,35 @@ class ApiRouterFactory:
             return service.leaks()
 
         self._add_live_routes(router)
+        self._add_pump_routes(router, service)
 
         @router.get("/model")
         def get_model() -> ModelDescription:
             return service.describe_model()
 
         return router
+
+    @staticmethod
+    def _add_pump_routes(router: APIRouter, service: MonitoringService) -> None:
+        @router.put("/pumps/{sensor_id}/duty")
+        def put_duty_pump(sensor_id: str) -> NetworkView:
+            try:
+                service.set_duty_pump(sensor_id)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            except ValueError as error:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+            return NetworkView.of(service.network)
+
+        @router.post("/pumps/{sensor_id}/repair")
+        def post_repair_pump(sensor_id: str) -> NetworkView:
+            try:
+                service.repair_pump(sensor_id)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            except ValueError as error:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+            return NetworkView.of(service.network)
 
     def _add_live_routes(self, router: APIRouter) -> None:
         """Building clock, water use, live feed, sensor health and leak totals."""

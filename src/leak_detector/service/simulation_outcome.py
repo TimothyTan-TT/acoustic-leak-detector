@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
+from leak_detector.service.pump_failure import PumpFailure
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 
 
@@ -21,3 +22,5 @@ class SimulationOutcome(BaseModel):
     work_order: str | None = None
     caused_leak_ids: list[str] = []
     """Leaks this event started, e.g. pipes an earthquake cracked."""
+    pump_failure: PumpFailure | None = None
+    """For a pump failure: which pump broke and which one took over."""

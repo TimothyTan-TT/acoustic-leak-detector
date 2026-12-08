@@ -12,6 +12,7 @@ class EventType(StrEnum):
     THUNDERSTORM = "thunderstorm"
     LIGHTNING = "lightning"
     EARTHQUAKE = "earthquake"
+    PUMP_FAILURE = "pump_failure"
 
     @property
     def is_noise(self) -> bool:

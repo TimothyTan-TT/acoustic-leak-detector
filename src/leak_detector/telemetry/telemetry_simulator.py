@@ -63,6 +63,7 @@ class TelemetrySimulator:
         self._taps: list[tuple[str, TapState]] = self._virtual_taps
         self._latest_taps: list[TapReading] = []
         self._night = NightFlowCheck()
+        self._dry = False  # set by snapshot when every pump has failed
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
@@ -73,6 +74,7 @@ class TelemetrySimulator:
         self._taps = real_taps or self._virtual_taps
         due = int((now - self._started).total_seconds() * self.DEMO_MINUTES_PER_SECOND) + self.HISTORY_MINUTES
         behind = due - self._minute
+        self._dry = bool(network.pumps) and network.duty_pump_id is None  # every pump has failed: no water at all
         for _ in range(min(behind, self.MAX_CATCH_UP_MINUTES)):
             self._step_flow(leak_flow)
         if behind > self.MAX_CATCH_UP_MINUTES:
@@ -163,6 +165,9 @@ class TelemetrySimulator:
         # Metered use is simply what every tap in the building is drawing this minute.
         minute_of_day = self.minute_of_day(self._minute)
         self._latest_taps = self._tap_usage.step(self._taps, self._profile, minute_of_day)
+        if self._dry:
+            self._latest_taps = [TapReading(tap_id=t.tap_id, open=False, flow_lpm=0.0) for t in self._latest_taps]
+            leak_flow = 0.0
         metered = round(sum(tap.flow_lpm for tap in self._latest_taps), 1)
         sample = FlowSample(
             minute=self._minute,

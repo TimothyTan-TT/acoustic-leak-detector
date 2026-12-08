@@ -46,6 +46,7 @@ class PipeNetwork:
             self._taps[tap.tap_id] = tap
         self._tap_state: dict[str, TapState] = dict.fromkeys(self._taps, TapState.AUTO)
         self._standby: set[str] = set()
+        self._failed: set[str] = set()
 
     @classmethod
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
@@ -70,9 +71,46 @@ class PipeNetwork:
 
     def set_duty_pump(self, sensor_id: str) -> None:
         """Run this pump and put every other pump on standby (swapping a duty/standby pair)."""
+        self._require_pump(sensor_id)
+        if sensor_id in self._failed:
+            raise ValueError(f"Pump {sensor_id} has failed; repair it before running it")
+        self._standby = {p.sensor_id for p in self.pumps if p.sensor_id != sensor_id}
+
+    def is_failed(self, sensor_id: str) -> bool:
+        return sensor_id in self._failed
+
+    @property
+    def duty_pump_id(self) -> str | None:
+        """The pump that is running, if any."""
+        return next((p.sensor_id for p in self.pumps if p.sensor_id not in self._standby), None)
+
+    def fail_pump(self, sensor_id: str) -> str | None:
+        """Break a pump. If it was running, the first working standby pump takes over; returns that pump's id."""
+        self._require_pump(sensor_id)
+        if sensor_id in self._failed:
+            raise ValueError(f"Pump {sensor_id} has already failed")
+        was_running = sensor_id not in self._standby
+        self._failed.add(sensor_id)
+        self._standby.add(sensor_id)
+        if not was_running:
+            return None
+        takeover = next((p.sensor_id for p in self.pumps if p.sensor_id not in self._failed), None)
+        if takeover is not None:
+            self._standby.discard(takeover)
+        return takeover
+
+    def repair_pump(self, sensor_id: str) -> None:
+        """Fix a failed pump. It goes back on standby, or runs if no other pump is running."""
+        self._require_pump(sensor_id)
+        if sensor_id not in self._failed:
+            raise ValueError(f"Pump {sensor_id} has not failed")
+        self._failed.discard(sensor_id)
+        if self.duty_pump_id is None:
+            self._standby.discard(sensor_id)
+
+    def _require_pump(self, sensor_id: str) -> None:
         if self.sensor(sensor_id).kind is not SensorKind.PUMP:
             raise ValueError(f"{sensor_id} is not a pump")
-        self._standby = {p.sensor_id for p in self.pumps if p.sensor_id != sensor_id}
 
     def to_layout(self, name: str) -> BuildingLayout:
         return BuildingLayout(
@@ -110,6 +148,7 @@ class PipeNetwork:
         for sensor_id in self._sensors:
             if sensor_id in other._status:
                 self._status[sensor_id] = other._status[sensor_id]
+        self._failed = {p.sensor_id for p in self.pumps if p.sensor_id in other._failed}
         for tap_id, state in other._tap_state.items():
             if tap_id in self._tap_state:
                 self._tap_state[tap_id] = state
