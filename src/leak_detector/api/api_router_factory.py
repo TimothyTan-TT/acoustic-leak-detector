@@ -13,6 +13,7 @@ from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.simulation_request import SimulationRequest
+from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
 
@@ -98,6 +99,14 @@ class ApiRouterFactory:
         @router.get("/telemetry")
         def get_telemetry() -> TelemetryView:
             return service.telemetry()
+
+        @router.get("/demand")
+        def get_demand() -> DemandSettings:
+            return service.demand()
+
+        @router.put("/demand")
+        def put_demand(settings: DemandSettings) -> DemandSettings:
+            return service.set_demand(settings)
 
         @router.get("/model")
         def get_model() -> ModelDescription:

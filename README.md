@@ -31,6 +31,11 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   match metered use, and *Taps back to automatic* hands them all back. In the editor, *Add
   tap* puts one on a pipe, drag a tap to move it, and Delete removes it. Layouts saved
   before taps existed get two taps on each branch pipe.
+- **Water use**: every tap runs on its own, minute by minute, following a daily demand profile:
+  near zero overnight, a morning rush (showers) and a bigger evening one, steady daytime use.
+  Each household uses a little more or less than average and draws a different flow each time
+  (3 to 9 L/min). The *Water use* card picks a pattern (weekday, weekend, quiet) or sets usage
+  level, peak times and peak height by hand, and previews the expected use for each hour.
 - **Pipe materials**: each pipe is copper or uPVC (layout field `material`, default copper;
   the generated block uses copper risers and uPVC branches). The map colours pipes by
   material, the editor sets it per pipe, and simulations use the pipe's own material
@@ -152,6 +157,7 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/model` | Classifier type and validation accuracy |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
+| GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |

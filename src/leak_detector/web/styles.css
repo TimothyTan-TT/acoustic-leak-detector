@@ -248,3 +248,8 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .tools button[data-tool="delete"] { grid-column: span 2; }
 .leak-hit { fill: transparent; cursor: pointer; }
 .active-leak { cursor: pointer; }
+#demand-chart { width: 100%; height: auto; display: block; margin-top: 8px; }
+.demand-bar { fill: #2f5f8f; }
+.demand-bar.night { fill: #3b4a5a; }
+.demand-bar.now { fill: var(--water); }
+#demand-form output { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }

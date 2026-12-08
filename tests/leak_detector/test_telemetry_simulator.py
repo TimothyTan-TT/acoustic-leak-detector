@@ -39,7 +39,7 @@ def test_quiet_building_has_full_history_and_low_probabilities(network: PipeNetw
     view = TelemetrySimulator(random.Random(1), FakeClock()).snapshot(network, [])
     assert len(view.flow) == TelemetrySimulator.HISTORY_MINUTES
     assert all(sample.supply_lpm == sample.metered_lpm for sample in view.flow)
-    assert all(0 <= sample.metered_lpm <= 40 for sample in view.flow)
+    assert all(0 <= sample.metered_lpm <= 24 * 9.0 for sample in view.flow)  # never more than every tap at full flow
     assert {r.sensor_id for r in view.readings} == {s.sensor_id for s in network.sensors}
     assert all(r.leak_probability is not None and r.leak_probability < 0.5 for r in view.readings)
 

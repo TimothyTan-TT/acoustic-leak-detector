@@ -76,4 +76,4 @@ def test_simulated_night_matches_leaks(leak_flow: float | None, expected: str) -
     assert view.clock_minute_of_day == 4 * 60 + 20
     assert view.night_flow.state == expected
     night = [s for s in view.flow if 2 * 60 <= s.minute_of_day < 4 * 60]
-    assert max(s.metered_lpm for s in night) < 15
+    assert max(s.metered_lpm for s in night) < 30  # an occasional flush or two, never the evening rush

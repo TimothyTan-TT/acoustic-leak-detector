@@ -1,8 +1,10 @@
 from pydantic import BaseModel, ConfigDict
 
+from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_report import NightFlowReport
 from leak_detector.telemetry.sensor_reading import SensorReading
+from leak_detector.telemetry.tap_reading import TapReading
 
 
 class TelemetryView(BaseModel):
@@ -17,3 +19,8 @@ class TelemetryView(BaseModel):
     night_flow: NightFlowReport
     tap_lpm: float
     """Flow through one tap the operator turned on."""
+    taps: list[TapReading]
+    """What each tap on the map is drawing this building minute."""
+    demand: DemandSettings
+    demand_by_hour: list[float]
+    """Average metered use (L/min) for each hour of the day with the current settings."""

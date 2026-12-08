@@ -10,9 +10,13 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.active_leak import ActiveLeak
+from leak_detector.telemetry.demand_profile import DemandProfile
+from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_check import NightFlowCheck
 from leak_detector.telemetry.sensor_reading import SensorHealth, SensorReading
+from leak_detector.telemetry.tap_reading import TapReading
+from leak_detector.telemetry.tap_usage_simulator import TapUsageSimulator
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
 
@@ -39,10 +43,9 @@ class TelemetrySimulator:
     WEAK_SIGNAL_DBM = -85.0
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
     MINUTES_PER_DAY = 24 * 60
-    TAP_LPM = 6.0  # one fully open tap, a demo guess
+    TAP_LPM = TapUsageSimulator.MANUAL_LPM
+    VIRTUAL_TAPS = 24  # stand-in households for a building drawn without taps
     CLOCK_NOW_AT_START = 21 * 60  # opens at 21:00: evening use is visible, and the 2 to 4 AM check comes in 5 minutes
-    # Typical metered demand (L/min) by hour: near zero overnight, peaks morning and evening.
-    DEMAND_BY_HOUR = (0.2,) * 5 + (4.0,) + (22.0,) * 3 + (10.0,) * 8 + (14.0,) + (20.0,) * 4 + (6.0,) * 2
 
     def __init__(self, rng: random.Random, clock: Callable[[], datetime] | None = None) -> None:
         self._rng = rng
@@ -51,7 +54,11 @@ class TelemetrySimulator:
         self._flow: deque[FlowSample] = deque(maxlen=self.HISTORY_MINUTES)
         self._minute = 0
         self._started = self._clock()
-        self._demand = 6.0
+        self._profile = DemandProfile(DemandSettings())
+        self._tap_usage = TapUsageSimulator(rng)
+        self._virtual_taps = [(f"household-{i}", TapState.AUTO) for i in range(self.VIRTUAL_TAPS)]
+        self._taps: list[tuple[str, TapState]] = self._virtual_taps
+        self._latest_taps: list[TapReading] = []
         self._night = NightFlowCheck()
         self._backfill()
 
@@ -59,14 +66,12 @@ class TelemetrySimulator:
         leaks = list(leaks)
         now = self._clock()
         leak_flow = sum(leak.flow_lpm for leak in leaks)
-        states = [network.tap_state(t.tap_id) for t in network.taps]
-        # Taps the operator turned on run flat out; the usual demand only goes to taps left on auto.
-        manual_lpm = self.TAP_LPM * states.count(TapState.ON)
-        demand_share = 1.0 if not states or TapState.AUTO in states else 0.0
+        real_taps = [(t.tap_id, network.tap_state(t.tap_id)) for t in network.taps]
+        self._taps = real_taps or self._virtual_taps
         due = int((now - self._started).total_seconds() * self.DEMO_MINUTES_PER_SECOND) + self.HISTORY_MINUTES
         behind = due - self._minute
         for _ in range(min(behind, self.MAX_CATCH_UP_MINUTES)):
-            self._step_flow(leak_flow, manual_lpm, demand_share)
+            self._step_flow(leak_flow)
         if behind > self.MAX_CATCH_UP_MINUTES:
             # Nobody watched for a while: skip the gap rather than invent hours of history.
             skipped = behind - self.MAX_CATCH_UP_MINUTES
@@ -83,7 +88,35 @@ class TelemetrySimulator:
             clock_minute_of_day=self._flow[-1].minute_of_day,
             night_flow=self._night.report(),
             tap_lpm=self.TAP_LPM,
+            taps=self._tap_readings(real_taps),
+            demand=self._profile.settings,
+            demand_by_hour=self._expected_by_hour(),
         )
+
+    def _tap_readings(self, real_taps: list[tuple[str, TapState]]) -> list[TapReading]:
+        latest = {reading.tap_id: reading for reading in self._latest_taps}
+        # Taps added since the last building minute start closed until the next minute.
+        return [latest.get(tap_id, TapReading(tap_id=tap_id, open=False, flow_lpm=0.0)) for tap_id, _ in real_taps]
+
+    @property
+    def demand(self) -> DemandSettings:
+        return self._profile.settings
+
+    def set_demand(self, settings: DemandSettings) -> None:
+        self._profile = DemandProfile(settings)
+
+    def _expected_by_hour(self) -> list[float]:
+        """Average metered use (L/min) for each hour of the day with the current taps and settings."""
+        low, high = TapUsageSimulator.FLOW_RANGE_LPM
+        mean_flow = (low + high) / 2
+        manual = self.TAP_LPM * sum(1 for _, state in self._taps if state is TapState.ON)
+        auto = [tap_id for tap_id, state in self._taps if state is TapState.AUTO]
+        hourly = []
+        for hour in range(24):
+            share = self._profile.open_share(hour * 60 + 30)
+            expected = sum(min(share * TapUsageSimulator.household_factor(t), 0.95) for t in auto) * mean_flow
+            hourly.append(round(expected + manual, 1))
+        return hourly
 
     @staticmethod
     def baseline_db(sensor_id: str) -> float:
@@ -97,15 +130,11 @@ class TelemetrySimulator:
     def minute_of_day(self, minute: int) -> int:
         return (self.CLOCK_NOW_AT_START - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
 
-    def _step_flow(self, leak_flow: float, manual_lpm: float = 0.0, demand_share: float = 1.0) -> None:
-        # Demand wanders like a building's taps: a random walk towards the usual level for the hour, plus bursts.
+    def _step_flow(self, leak_flow: float) -> None:
+        # Metered use is simply what every tap in the building is drawing this minute.
         minute_of_day = self.minute_of_day(self._minute)
-        target = self.DEMAND_BY_HOUR[minute_of_day // 60]
-        self._demand += self._rng.gauss(0, 0.6 + 0.12 * target) + (target - self._demand) * 0.25
-        self._demand = min(max(self._demand, 0.0), 35.0)
-        night = target < 1.0
-        burst = self._rng.uniform(3, 8) if self._rng.random() < (0.04 if night else 0.25) else 0.0
-        metered = round(min(self._demand + burst, 40.0) * demand_share + manual_lpm, 1)
+        self._latest_taps = self._tap_usage.step(self._taps, self._profile, minute_of_day)
+        metered = round(sum(tap.flow_lpm for tap in self._latest_taps), 1)
         sample = FlowSample(
             minute=self._minute,
             minute_of_day=minute_of_day,

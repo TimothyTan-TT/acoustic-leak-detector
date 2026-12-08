@@ -75,7 +75,6 @@ function setNetwork(network) {
 // their flow along every pipe between the supply and themselves.
 const TAP_FRACTIONS = [1 / 3, 2 / 3];
 const TAP_STUB = 16;
-const TAP_LPM = 6; // one open tap, a demo guess
 
 function supplySensorId() {
   const sensors = state.network.sensors;
@@ -216,29 +215,15 @@ function buildTaps() {
   });
 }
 
-// Auto taps open or close so that, with the taps the operator turned on, the total matches metered use.
-function updateTaps(meteredLpm, tapLpm) {
-  if (!state.taps.length) return;
-  const manualOn = state.taps.filter((t) => t.state === "on");
-  for (const t of manualOn) Object.assign(t, { open: true, lpm: tapLpm });
-  for (const t of state.taps.filter((x) => x.state === "off")) Object.assign(t, { open: false, lpm: 0 });
-  const auto = state.taps.filter((t) => t.state === "auto");
-  const autoLpm = Math.max(meteredLpm - manualOn.length * tapLpm, 0);
-  const want = Math.min(Math.round(autoLpm / TAP_LPM + 0.3), auto.length);
-  const open = auto.filter((t) => t.open), shut = auto.filter((t) => !t.open);
-  while (open.length > want) open.splice(Math.floor(Math.random() * open.length), 1)[0].open = false;
-  while (open.length < want && shut.length) {
-    const tap = shut.splice(Math.floor(Math.random() * shut.length), 1)[0];
-    tap.open = true;
-    open.push(tap);
+// Each tap's state comes from the live feed, which runs every tap on its own through the day.
+function updateTaps(readings) {
+  const byId = new Map((readings ?? []).map((r) => [r.tap_id, r]));
+  for (const tap of state.taps) {
+    const r = byId.get(tap.tap_id);
+    if (!r) continue;
+    tap.open = r.open;
+    tap.lpm = r.flow_lpm;
   }
-  if (Math.random() < 0.15 && open.length && shut.length) {
-    // someone turns one tap off and another on
-    open[Math.floor(Math.random() * open.length)].open = false;
-    shut[Math.floor(Math.random() * shut.length)].open = true;
-  }
-  const openAuto = auto.filter((t) => t.open);
-  for (const tap of auto) tap.lpm = tap.open ? autoLpm / Math.max(openAuto.length, 1) : 0;
 }
 
 function drawTaps(layer) {
@@ -1292,6 +1277,7 @@ async function main() {
     state.heatmap = event.target.checked;
     draw();
   });
+  setupDemand();
   loadTelemetry();
   setInterval(loadTelemetry, 1000);
   if (!REDUCED_MOTION) requestAnimationFrame(animateWater);
@@ -1318,9 +1304,10 @@ async function loadTelemetry() {
   renderFlowChart(state.telemetry);
   const latest = state.telemetry.flow[state.telemetry.flow.length - 1];
   if (latest) {
-    updateTaps(latest.metered_lpm, state.telemetry.tap_lpm ?? TAP_LPM);
+    updateTaps(state.telemetry.taps);
     refreshFlows();
   }
+  renderDemand(state.telemetry);
   renderFeed(state.telemetry.readings);
   renderHealth(state.telemetry.readings);
 }
@@ -1442,4 +1429,79 @@ function renderHealth(readings) {
         `<td class="${HEALTH_CLASS[r.health] ?? ""}">${esc(r.health[0].toUpperCase() + r.health.slice(1))}</td></tr>`,
     )
     .join("");
+}
+
+// ---- Water use: daily profile and controls ----
+
+const DEMAND_FIELDS = ["usage_percent", "morning_peak_hour", "evening_peak_hour", "peak_height"];
+
+function setupDemand() {
+  const morning = $("#demand-form [name=morning_peak_hour]");
+  const evening = $("#demand-form [name=evening_peak_hour]");
+  for (let h = 4; h <= 12; h += 0.5) morning.add(new Option(clockText(h * 60), h));
+  for (let h = 15; h <= 23.5; h += 0.5) evening.add(new Option(clockText(h * 60), h));
+  $("#demand-form [name=preset]").addEventListener("change", (e) => saveDemand({ preset: e.target.value }));
+  for (const name of DEMAND_FIELDS) {
+    const field = $(`#demand-form [name=${name}]`);
+    field.addEventListener("input", () => showDemandValues());
+    field.addEventListener("pointerdown", () => (state.demandDragging = field));
+    field.addEventListener("pointerup", () => (state.demandDragging = null));
+    field.addEventListener("change", () => {
+      const body = { preset: "custom" };
+      for (const n of DEMAND_FIELDS) body[n] = Number($(`#demand-form [name=${n}]`).value);
+      saveDemand(body);
+    });
+  }
+}
+
+async function saveDemand(body) {
+  try {
+    const settings = await api("/api/demand", { method: "PUT", body: JSON.stringify(body) });
+    state.demandShown = null;
+    fillDemand(settings);
+  } catch (error) {
+    alertInPanel(`Could not change water use: ${error.message}`);
+  }
+}
+
+function fillDemand(settings) {
+  const form = $("#demand-form");
+  form.preset.value = settings.preset;
+  for (const n of DEMAND_FIELDS) {
+    if (form[n] !== state.demandDragging) form[n].value = settings[n]; // don't fight a slider being dragged
+  }
+  showDemandValues();
+}
+
+function showDemandValues() {
+  const form = $("#demand-form");
+  $("#usage-out").textContent = `${Math.round(form.usage_percent.value)}%`;
+  $("#peak-out").textContent = `${Number(form.peak_height.value).toFixed(1)}×`;
+}
+
+function renderDemand(telemetry) {
+  const key = JSON.stringify(telemetry.demand);
+  if (state.demandShown !== key) {
+    state.demandShown = key;
+    fillDemand(telemetry.demand);
+  }
+  const hourly = telemetry.demand_by_hour ?? [];
+  const root = $("#demand-chart");
+  if (!hourly.length || !root) return;
+  root.replaceChildren();
+  const W = 360, H = 90, bottom = 16, top = 6;
+  const most = Math.max(...hourly, 1);
+  const now = Math.floor(telemetry.clock_minute_of_day / 60);
+  const bw = W / 24;
+  hourly.forEach((v, h) => {
+    const height = (v / most) * (H - top - bottom);
+    const bar = svg("rect", { x: h * bw + 1, y: H - bottom - height, width: bw - 2, height: Math.max(height, 1), class: `demand-bar${h === now ? " now" : ""}${h >= 2 && h < 4 ? " night" : ""}` }, root);
+    svg("title", {}, bar).textContent = `${clockText(h * 60)}: about ${v.toFixed(0)} L/min`;
+    if (h % 6 === 0) svg("text", { x: h * bw + 1, y: H - 3, class: "chart-axis" }, root).textContent = clockText(h * 60);
+  });
+  const peakHour = hourly.indexOf(Math.max(...hourly));
+  const openTaps = (telemetry.taps ?? []).filter((t) => t.open).length;
+  $("#demand-note").textContent =
+    `Expected now: about ${hourly[now].toFixed(0)} L/min. Busiest hour ${clockText(peakHour * 60)} (about ${hourly[peakHour].toFixed(0)} L/min). ` +
+    (telemetry.taps?.length ? `${openTaps} of ${telemetry.taps.length} taps running.` : "");
 }

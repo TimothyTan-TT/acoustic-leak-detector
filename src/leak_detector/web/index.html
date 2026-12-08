@@ -147,6 +147,32 @@
         </div>
       </section>
 
+      <section class="card" id="demand-card">
+        <h2>Water use</h2>
+        <form id="demand-form" class="form" onsubmit="return false">
+          <label>Pattern
+            <select name="preset">
+              <option value="weekday">Weekday (morning and evening rush)</option>
+              <option value="weekend">Weekend (later, busier daytime)</option>
+              <option value="quiet">Quiet (many residents away)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          <label>Overall usage <output id="usage-out">100%</output>
+            <input type="range" name="usage_percent" min="10" max="300" step="10" value="100">
+          </label>
+          <div class="grid2">
+            <label>Morning peak<select name="morning_peak_hour"></select></label>
+            <label>Evening peak<select name="evening_peak_hour"></select></label>
+          </div>
+          <label>Peak height <output id="peak-out">1.0×</output>
+            <input type="range" name="peak_height" min="0" max="2" step="0.1" value="1">
+          </label>
+        </form>
+        <svg id="demand-chart" viewBox="0 0 360 90" role="img" aria-label="Expected water use for each hour of the day"></svg>
+        <p class="hint" id="demand-note"></p>
+      </section>
+
       <section class="card" id="simulate-card">
         <h2>Simulate</h2>
         <form id="conditions" class="form conditions" onsubmit="return false">

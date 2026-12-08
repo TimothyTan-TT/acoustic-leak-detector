@@ -21,6 +21,8 @@ from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
+from leak_detector.telemetry.demand_preset import DemandPreset
+from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
 from leak_detector.telemetry.telemetry_view import TelemetryView
 
@@ -95,6 +97,18 @@ class MonitoringService:
         """Simulated live feed: sensor readings and health, and supply vs metered flow."""
         with self._lock:
             return self._telemetry.snapshot(self._network, self._ledger.view().active)
+
+    def demand(self) -> DemandSettings:
+        with self._lock:
+            return self._telemetry.demand
+
+    def set_demand(self, settings: DemandSettings) -> DemandSettings:
+        """Apply new water-use settings. A named preset replaces the individual values."""
+        if settings.preset is not DemandPreset.CUSTOM:
+            settings = DemandSettings.of_preset(settings.preset)
+        with self._lock:
+            self._telemetry.set_demand(settings)
+            return settings
 
     def repair_leak(self, leak_id: str) -> bool:
         with self._lock:
