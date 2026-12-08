@@ -70,11 +70,30 @@ class PipeNetwork:
         return sensor_id in self._standby
 
     def set_duty_pump(self, sensor_id: str) -> None:
-        """Run this pump and put every other pump on standby (swapping a duty/standby pair)."""
+        """Run this pump and put the other pumps of its set on standby (swapping a duty/standby pair)."""
         self._require_pump(sensor_id)
         if sensor_id in self._failed:
             raise ValueError(f"Pump {sensor_id} has failed; repair it before running it")
-        self._standby = {p.sensor_id for p in self.pumps if p.sensor_id != sensor_id}
+        self._standby |= self.pump_set(sensor_id) - {sensor_id}
+        self._standby.discard(sensor_id)
+
+    def pump_set(self, sensor_id: str) -> set[str]:
+        """The pumps working together with this one: those piped to it or to the same header.
+
+        A building can have more than one set (say a low zone and a high zone); each set runs one pump.
+        """
+
+        def neighbours(node: str) -> set[str]:
+            return {
+                p.end_sensor_id if p.start_sensor_id == node else p.start_sensor_id
+                for p in self._pipes.values()
+                if node in (p.start_sensor_id, p.end_sensor_id)
+            }
+
+        pumps = {p.sensor_id for p in self.pumps}
+        near = neighbours(sensor_id)
+        shared = set().union(*(neighbours(n) for n in near - pumps)) if near - pumps else set()
+        return {sensor_id} | ((near | shared) & pumps)
 
     def is_failed(self, sensor_id: str) -> bool:
         return sensor_id in self._failed
@@ -94,7 +113,10 @@ class PipeNetwork:
         self._standby.add(sensor_id)
         if not was_running:
             return None
-        takeover = next((p.sensor_id for p in self.pumps if p.sensor_id not in self._failed), None)
+        group = self.pump_set(sensor_id)
+        takeover = next(
+            (p.sensor_id for p in self.pumps if p.sensor_id in group and p.sensor_id not in self._failed), None
+        )
         if takeover is not None:
             self._standby.discard(takeover)
         return takeover
@@ -105,7 +127,7 @@ class PipeNetwork:
         if sensor_id not in self._failed:
             raise ValueError(f"Pump {sensor_id} has not failed")
         self._failed.discard(sensor_id)
-        if self.duty_pump_id is None:
+        if self.pump_set(sensor_id) <= self._standby:  # nothing in its set is running
             self._standby.discard(sensor_id)
 
     def _require_pump(self, sensor_id: str) -> None:

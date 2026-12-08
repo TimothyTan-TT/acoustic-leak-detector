@@ -141,6 +141,13 @@ class ApiRouterFactory:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
             return override
 
+        @router.post("/sensors/{sensor_id}/battery", status_code=status.HTTP_204_NO_CONTENT)
+        def replace_battery(sensor_id: str) -> None:
+            try:
+                service.replace_battery(sensor_id)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+
         @router.delete("/sensors/health")
         def clear_sensor_health() -> None:
             service.clear_sensor_health()

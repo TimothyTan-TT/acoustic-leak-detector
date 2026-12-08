@@ -64,6 +64,7 @@ class TelemetrySimulator:
         self._latest_taps: list[TapReading] = []
         self._night = NightFlowCheck()
         self._dry = False  # set by snapshot when every pump has failed
+        self._fresh_batteries: set[str] = set()  # batteries replaced before the sensor was first read
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
@@ -140,6 +141,17 @@ class TelemetrySimulator:
         else:
             self._health_overrides[sensor_id] = override
 
+    def replace_battery(self, sensor_id: str) -> None:
+        """A fresh battery: 100% and draining on its own again (a hand-set battery level is dropped)."""
+        state = self._sensors.get(sensor_id)
+        if state is not None:
+            state.battery_pct = 100.0
+        override = self._health_overrides.get(sensor_id)
+        if override is not None:
+            self.set_sensor_health(sensor_id, override.model_copy(update={"battery_pct": None}))
+        if state is None:
+            self._fresh_batteries.add(sensor_id)
+
     def clear_sensor_health(self) -> None:
         """Put every sensor's battery and signal back to automatic."""
         self._health_overrides.clear()
@@ -197,9 +209,8 @@ class TelemetrySimulator:
     ) -> SensorReading:
         state = self._sensors.get(sensor_id)
         if state is None:
-            state = _SensorState(
-                battery_pct=self._rng.uniform(15, 100), signal_dbm=self._rng.uniform(-80, -55), last_heard=now
-            )
+            battery = 100.0 if sensor_id in self._fresh_batteries else self._rng.uniform(15, 100)
+            state = _SensorState(battery_pct=battery, signal_dbm=self._rng.uniform(-80, -55), last_heard=now)
             self._sensors[sensor_id] = state
         override = self._health_overrides.get(sensor_id, SensorHealthOverride())
         # The automatic values keep drifting underneath a manual setting, so "back to automatic" picks them up again.

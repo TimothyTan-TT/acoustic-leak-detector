@@ -27,7 +27,9 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   be judged false alarms; a strong earthquake (intensity 0.6+) also cracks one or two pipes.
 - **Risers and pumps**: the default building is a 4-storey block with two risers (wings A and B)
   fed from a pump header, and a duty/standby pump pair, as is usual in Singapore blocks. Click a
-  pump to swap which one runs; water flow and floor pressures follow the duty pump.
+  pump to swap which one runs; water flow and floor pressures follow the duty pump. Pumps piped
+  to the same header form a *pump set* that runs one duty pump; a building can have several sets
+  (zones), each with its own duty and standby.
 - **Alerts and pump failures**: the top bar shows sensor faults, offline sensors, low battery
   (below 20%) and weak signal (below -85 dBm) on every tab, with a count on the *Sensors* tab.
   A *Pump failure* event (in random and auto events, about 1 in 25, or under *Configure*) breaks
@@ -37,6 +39,8 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
   leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
   sensor's battery, signal and state (listening, offline, fault) by hand, or put it back to automatic.
+  *Replace battery* (on the Sensors tab, on each low-battery row, and next to the top-bar *Low
+  battery* alert) puts in a fresh battery at 100%.
 - **Live view**: animated water flows along the pipes from the pump, faster and brighter
   on the path feeding each active leak. A leak history heatmap shades pipes by how many
   leaks they have had. A simulated live feed (`/api/telemetry`) streams every second:
@@ -65,8 +69,11 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
   height, branch lengths, risers 1-3, pumps 1-3), or copy/paste the layout as JSON. *Floor tools*
   copy a whole floor (sensors, pipes, taps) any number of times, renumbering ids and units and
-  joining the risers, and *Add riser* adds a wing with its base node, branches and units, a set gap (editable) to the right of the last wing.
-  *Add pump* places a pump; select it to set it on standby. *Snap* (on by default) lines dragged
+  joining the risers, and *Add riser* adds a wing with its base node, branches and units, a set gap (editable) to the right of the last
+  wing or to the left of the first (the building shifts right to make room). A new riser is fed from the existing pump
+  header; tick *Own pumps* to give it a separate zone with its own header and duty/standby pair.
+  *Add pump* places a header with a duty/standby pair (or, if a header exists, adds a standby pump to it); select a
+  pump to set it on standby. Dragging a sensor leaves the taps on its pipes where they are. *Snap* (on by default) lines dragged
   sensors up with other sensors, else a 10 px grid, and moves taps in 5% steps; hold Alt to place freely. Quick adds: *+ Floor on top* /
   *− Top floor*; the sensor tool dropped on a pipe splits it (taps stay put), and on an empty
   spot pipes the new sensor to the nearest one; new sensors and taps are named after their
@@ -185,13 +192,14 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
-| PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps on standby |
+| PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps in its set on standby |
 | POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
 | POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |
 | GET / PUT | `/api/clock` | Building time as `minute_of_day`; setting it restarts the flow history |
 | PUT | `/api/sensors/{id}/health` | Set a sensor's `battery_pct` / `signal_dbm` by hand (`null` = automatic) |
+| POST | `/api/sensors/{id}/battery` | Replace the battery: back to 100%, a hand-set battery level is dropped |
 | DELETE | `/api/sensors/health` | Put every sensor's battery and signal back to automatic |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |

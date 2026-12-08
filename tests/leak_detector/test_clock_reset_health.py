@@ -113,3 +113,13 @@ def test_back_to_automatic_restores_the_drifting_values(client: TestClient) -> N
     assert battery() == 3.0
     client.put(f"/api/sensors/{sensor_id}/health", json={})
     assert battery() == pytest.approx(automatic, abs=0.1)
+
+
+def test_replace_battery_resets_to_full_and_drops_a_hand_set_level(client: TestClient) -> None:
+    sensor_id = client.get("/api/network").json()["sensors"][1]["sensor_id"]
+    client.put(f"/api/sensors/{sensor_id}/health", json={"battery_pct": 5, "signal_dbm": -100})
+    assert client.post(f"/api/sensors/{sensor_id}/battery").status_code == 204
+    reading = next(r for r in client.get("/api/telemetry").json()["readings"] if r["sensor_id"] == sensor_id)
+    assert reading["battery_pct"] >= 99.9
+    assert reading["signal_dbm"] == -100  # the signal setting stays
+    assert client.post("/api/sensors/NOPE/battery").status_code == 404
