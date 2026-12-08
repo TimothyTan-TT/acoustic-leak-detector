@@ -74,8 +74,10 @@ def test_layout_edit_and_generate(client: TestClient) -> None:
     layout["pipes"].append(dict(layout["pipes"][-1], pipe_id="PS2"))
     assert client.put("/api/layout", json=layout).status_code == 422
 
-    generated = client.post("/api/layout/generate", json={"floors": 6}).json()
+    generated = client.post("/api/layout/generate", json={"floors": 6, "risers": 1, "pumps": 1}).json()
     assert len(generated["sensors"]) == 25
+    wings = client.post("/api/layout/generate", json={"floors": 6}).json()
+    assert len(wings["sensors"]) == 1 + 2 + 2 + 6 * 2 * 3  # header, pumps, riser bases, 3 per wing per floor
     assert client.post("/api/layout/generate", json={"floors": 0}).status_code == 422
 
 

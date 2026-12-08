@@ -19,11 +19,15 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
 - **Tabs**: *Building map*, *Water use*, *Sensors* and *Events & AI*. The building clock and
   every active leak, with how long it has been running, stay in the top bar on all tabs.
   Each red leak dot also shows its running time; click it to repair, and the AI estimate
-  (dashed outline) and blinking sensors clear with it.
+  (dashed outline), the dotted ring at the simulated source and the blinking sensors clear with it.
 - **Tap leaks and extreme noise**: about a third of random leaks happen at a tap (or pick a
-  tap under *Configure*); the leak is drawn on the tap. *Thunderstorm*, *Lightning* and
+  tap under *Configure*, or just click a tap on the map); the leak is drawn on the tap. Every
+  tap is labelled with its unit (`#02-05` = level 2, unit 5), as in the Tap list and reports. *Thunderstorm*, *Lightning* and
   *Earthquake* events are loud, reach every sensor at once through the structure, and should
   be judged false alarms; a strong earthquake (intensity 0.6+) also cracks one or two pipes.
+- **Risers and pumps**: the default building is a 4-storey block with two risers (wings A and B)
+  fed from a pump header, and a duty/standby pump pair, as is usual in Singapore blocks. Click a
+  pump to swap which one runs; water flow and floor pressures follow the duty pump.
 - **Controls**: click the building clock to set any time of day (flow history and the night-flow
   check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
   leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
@@ -54,7 +58,10 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   unless you override it under *Pipe material*.
 - **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
-  height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
+  height, branch lengths, risers 1-3, pumps 1-3), or copy/paste the layout as JSON. *Floor tools*
+  copy a whole floor (sensors, pipes, taps) any number of times, renumbering ids and units and
+  joining the risers, and *Add riser* adds a wing with its base node, branches and units.
+  *Add pump* places a pump; select it to set it on standby. Saved layouts persist to
   `LEAK_DETECTOR_LAYOUT_PATH` (default `~/.config/leak_detector/layout.json`).
 - **Recordings**: upload a WAV file (any sample rate, mono or stereo, up to 20 MB and
   30 s used) to get the same AI verdict, spectrum, waveform and summary as a simulated
@@ -168,6 +175,7 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
+| PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps on standby |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
 | POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |

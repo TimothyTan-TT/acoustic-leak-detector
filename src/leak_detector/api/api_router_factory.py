@@ -41,6 +41,16 @@ class ApiRouterFactory:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
             return NetworkView.of(service.network)
 
+        @router.put("/pumps/{sensor_id}/duty")
+        def put_duty_pump(sensor_id: str) -> NetworkView:
+            try:
+                service.set_duty_pump(sensor_id)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+            except ValueError as error:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+            return NetworkView.of(service.network)
+
         @router.put("/taps/{tap_id}/state")
         def put_tap_state(tap_id: str, update: TapStateUpdate) -> NetworkView:
             try:

@@ -10,10 +10,13 @@ from leak_analysis.domain.sensor_placement import SensorPlacement
 from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
+from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
+
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
 
 
 @pytest.fixture
@@ -32,7 +35,7 @@ def test_leak_at_a_tap_sits_on_the_tap(client: TestClient) -> None:
 
 
 def test_some_random_leaks_land_on_taps() -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     planner = ScenarioPlanner(random.Random(3))
     plans = [planner.plan(SimulationRequest(event_type=EventType.LEAK), network) for _ in range(60)]
     at_taps = [p for p in plans if p.tap_id]
@@ -50,7 +53,7 @@ def test_extreme_noise_is_loud_noise(client: TestClient, event_type: str) -> Non
 
 
 def test_random_extreme_noise_is_loud() -> None:
-    network = DemoBuildingFactory().create()
+    network = DemoBuildingFactory().create(SINGLE_RISER)
     planner = ScenarioPlanner(random.Random(1))
     plan = planner.plan(SimulationRequest(event_type=EventType.THUNDERSTORM), network)
     assert plan.intensity >= 0.5

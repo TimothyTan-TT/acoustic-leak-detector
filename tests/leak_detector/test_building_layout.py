@@ -10,6 +10,8 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_spec import PipeSpec
 from leak_detector.domain.sensor_spec import SensorSpec
 
+SINGLE_RISER = LayoutParameters(risers=1, pumps=1)  # the original 17-sensor block these tests were written for
+
 
 def sensor(sensor_id: str) -> SensorSpec:
     return SensorSpec(sensor_id=sensor_id, label=sensor_id, x=10, y=10)
@@ -20,7 +22,7 @@ def pipe(pipe_id: str, start: str, end: str) -> PipeSpec:
 
 
 def test_generator_follows_parameters() -> None:
-    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=2, storey_m=4.0))
+    layout = DemoBuildingFactory().create_layout(LayoutParameters(risers=1, pumps=1, floors=2, storey_m=4.0))
     assert len(layout.sensors) == 1 + 2 * 4
     assert len(layout.pipes) == 2 * 4
     riser = next(p for p in layout.pipes if p.pipe_id == "P-RISER-2")
@@ -28,9 +30,11 @@ def test_generator_follows_parameters() -> None:
 
 
 def test_generator_sets_materials_and_old_layouts_default_to_copper() -> None:
-    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=1, branch_material=PipeMaterial.COPPER))
+    layout = DemoBuildingFactory().create_layout(
+        LayoutParameters(risers=1, pumps=1, floors=1, branch_material=PipeMaterial.COPPER)
+    )
     assert {p.material for p in layout.pipes} == {PipeMaterial.COPPER}
-    default = DemoBuildingFactory().create_layout()
+    default = DemoBuildingFactory().create_layout(SINGLE_RISER)
     assert {p.pipe_id: p.material for p in default.pipes}["P-RISER-1"] is PipeMaterial.COPPER
     assert {p.pipe_id: p.material for p in default.pipes}["P-L1-E2"] is PipeMaterial.UPVC
     saved_before_materials = {"pipe_id": "P", "label": "P", "start_sensor_id": "A", "end_sensor_id": "B", "length_m": 5}
@@ -38,7 +42,7 @@ def test_generator_sets_materials_and_old_layouts_default_to_copper() -> None:
 
 
 def test_layout_round_trips_through_network() -> None:
-    layout = DemoBuildingFactory().create_layout()
+    layout = DemoBuildingFactory().create_layout(SINGLE_RISER)
     assert PipeNetwork.from_layout(layout).to_layout(layout.name) == layout
 
 
@@ -66,7 +70,7 @@ def test_store_round_trip(tmp_path_factory: pytest.TempPathFactory) -> None:
     path = tmp_path_factory.mktemp("layout") / "layout.json"
     store = LayoutStore(path)
     assert store.load() is None
-    layout = DemoBuildingFactory().create_layout(LayoutParameters(floors=1))
+    layout = DemoBuildingFactory().create_layout(LayoutParameters(risers=1, pumps=1, floors=1))
     store.save(layout)
     assert store.load() == layout
     path.write_text("not json", encoding="utf-8")
@@ -77,6 +81,6 @@ def test_store_round_trip(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 def test_disabled_store_does_nothing() -> None:
     store = LayoutStore(None)
-    store.save(DemoBuildingFactory().create_layout())
+    store.save(DemoBuildingFactory().create_layout(SINGLE_RISER))
     store.clear()
     assert store.load() is None

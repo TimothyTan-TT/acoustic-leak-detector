@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from leak_detector.domain.sensor_kind import SensorKind
+
 
 @dataclass(frozen=True, slots=True)
 class Sensor:
@@ -12,3 +14,4 @@ class Sensor:
     label: str
     x: float
     y: float
+    kind: SensorKind = SensorKind.SENSOR

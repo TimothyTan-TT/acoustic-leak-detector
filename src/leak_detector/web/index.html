@@ -44,9 +44,11 @@
           <li><span class="dot red"></span>Closest sensor</li>
           <li><span class="dot yellow"></span>Second sensor</li>
           <li><span class="dot offline"></span>Offline</li>
+          <li><span class="dot ok pump-dot"></span>Pump (dashed = standby; click to swap)</li>
           <li><span class="dot fault"></span>Sensor fault</li>
           <li><span class="dot leak"></span>Active leak (click to repair)</li>
           <li><span class="diamond"></span>AI estimate</li>
+          <li><span class="dot truth"></span>Where the simulated sound really came from</li>
           <li><span class="dash"></span>Coverage gap</li>
           <li><span class="mat-swatch copper"></span>Copper</li>
           <li><span class="mat-swatch upvc"></span>uPVC</li>
@@ -57,7 +59,7 @@
         </ul>
       </div>
       <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
-      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a red leak dot to repair it. Click a tap to turn it on or off. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
+      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a tap to make it leak. Click a red leak dot to repair it. Right-click (or Shift+click) a tap to turn it on or off. Click a pump to swap duty and standby. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
 
     <div class="live-grid">
@@ -131,6 +133,7 @@
           <button type="button" data-tool="sensor">Add sensor</button>
           <button type="button" data-tool="pipe">Add pipe</button>
           <button type="button" data-tool="tap">Add tap</button>
+          <button type="button" data-tool="pump">Add pump</button>
           <button type="button" data-tool="delete">Delete</button>
         </div>
         <p class="hint" id="tool-hint"></p>
@@ -138,6 +141,23 @@
         <div class="form">
           <label>Building name<input type="text" id="layout-name" maxlength="80"></label>
         </div>
+        <details id="floor-tools" open>
+          <summary>Copy floors and add risers</summary>
+          <div class="form">
+            <div class="grid2">
+              <label>Floor to copy<select id="copy-floor"></select></label>
+              <label>Copies<input type="number" id="copy-count" min="1" max="10" value="1"></label>
+            </div>
+            <button type="button" id="btn-copy-floor">Stack copies on top</button>
+            <p class="hint">Copies the floor's sensors, pipes and taps above the top floor, and joins each riser to the floor below.</p>
+            <div class="grid2">
+              <label>New riser at x<input type="number" id="riser-x" min="40" max="3800" step="10"></label>
+              <label class="chk"><input type="checkbox" id="riser-branches" checked> With west and east branches</label>
+            </div>
+            <button type="button" id="btn-add-riser">Add a riser through every floor</button>
+            <p class="hint">The riser is fed from the pump header (or the duty pump). Save to keep the changes.</p>
+          </div>
+        </details>
         <div class="row actions">
           <button type="button" id="btn-save-layout" class="primary">Save building</button>
           <button type="button" id="btn-cancel-edit">Cancel</button>
@@ -147,6 +167,8 @@
           <summary>Start from a generated block</summary>
           <form id="generate-form" class="form grid2">
             <label>Floors<input type="number" name="floors" min="1" max="10" value="4"></label>
+            <label>Risers<input type="number" name="risers" min="1" max="3" value="2"></label>
+            <label>Pumps<input type="number" name="pumps" min="1" max="3" value="2"></label>
             <label>Storey riser (m)<input type="number" name="storey_m" min="1" step="0.5" value="12"></label>
             <label>West branch (m)<input type="number" name="west_branch_m" min="1" step="0.5" value="15"></label>
             <label>East inner (m)<input type="number" name="east_inner_m" min="1" step="0.5" value="18"></label>

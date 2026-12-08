@@ -18,7 +18,15 @@ class NetworkView(BaseModel):
     def of(cls, network: PipeNetwork) -> "NetworkView":
         return cls(
             sensors=[
-                SensorView(sensor_id=s.sensor_id, label=s.label, x=s.x, y=s.y, status=network.status(s.sensor_id))
+                SensorView(
+                    sensor_id=s.sensor_id,
+                    label=s.label,
+                    x=s.x,
+                    y=s.y,
+                    status=network.status(s.sensor_id),
+                    kind=s.kind,
+                    standby=network.is_standby(s.sensor_id),
+                )
                 for s in network.sensors
             ],
             pipes=[

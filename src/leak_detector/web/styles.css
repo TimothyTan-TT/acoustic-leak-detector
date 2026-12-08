@@ -150,6 +150,7 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 .small { font-size: 0.75rem; }
 .conditions { margin: 0 0 12px; }
 .chk { flex-direction: row !important; align-items: center; gap: 6px !important; color: var(--text) !important; }
+.dot.truth { background: transparent; border: 1.5px dashed var(--text); }
 .dot.leak { background: var(--red); box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.35); }
 .dash { width: 18px; height: 0; border-top: 3px dashed var(--offline); display: inline-block; }
 .gap { stroke: var(--offline); stroke-width: 15; stroke-dasharray: 3 5; opacity: 0.6; pointer-events: none; }
@@ -299,3 +300,12 @@ body[data-view="sensors"] .live-grid { grid-template-columns: minmax(0, 1.4fr) m
 .manual-mark { color: var(--accent); font-size: 0.75rem; margin-left: 4px; }
 @media (max-width: 900px) { .health-grid { grid-template-columns: 1fr 1fr; } }
 .banner.crack { margin-top: 10px; font-size: 0.9rem; }
+
+/* Pumps: a bulb with a P, ringed; standby pumps are dimmed and dashed */
+.bulb.pump { stroke: var(--accent); stroke-width: 3; }
+.bulb.pump.standby { opacity: 0.5; stroke-dasharray: 3 2; }
+.pump-mark { fill: #0f1419; font-size: 11px; font-weight: 800; pointer-events: none; }
+.dot.pump-dot { box-shadow: 0 0 0 2px var(--accent); }
+#floor-tools { margin: 10px 0; }
+#floor-tools .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+.tap-name { fill: var(--muted); font-size: 8px; pointer-events: none; font-variant-numeric: tabular-nums; }

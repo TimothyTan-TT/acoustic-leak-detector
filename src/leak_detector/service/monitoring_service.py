@@ -176,6 +176,10 @@ class MonitoringService:
         with self._lock:
             self._telemetry.clear_sensor_health()
 
+    def set_duty_pump(self, sensor_id: str) -> None:
+        with self._lock:
+            self._network.set_duty_pump(sensor_id)
+
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
         with self._lock:
             self._network.set_tap_state(tap_id, state)
