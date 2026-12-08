@@ -242,3 +242,5 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .tap.edit { fill: var(--card); stroke: #8fb3e8; }
 .tap.edit.selected { fill: var(--accent); stroke: var(--accent); }
 .tools button[data-tool="delete"] { grid-column: span 2; }
+.leak-hit { fill: transparent; cursor: pointer; }
+.active-leak { cursor: pointer; }

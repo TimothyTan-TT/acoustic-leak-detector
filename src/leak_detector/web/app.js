@@ -470,23 +470,6 @@ function draw() {
   updateTapControls();
   drawWater(waterLayer, labelLayer);
 
-  if (state.leaks && !state.editing) {
-    for (const leak of state.leaks.active) {
-      const p = pointOn(leak.location);
-      if (!p) continue;
-      const g = svg("g", { class: "active-leak" }, markerLayer);
-      for (const [i, dx] of [-5, 0, 5].entries()) {
-        svg("circle", { cx: p.x + dx, cy: p.y + 6, r: 2, class: "drip", style: `animation-delay:${i * 0.3}s` }, g);
-      }
-      svg("circle", { cx: p.x, cy: p.y, r: 5.5, class: "leak-dot" }, g);
-      svg("title", {}, g).textContent =
-        `Active leak${leak.work_order ? ` (${leak.work_order})` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
-      g.addEventListener("click", (event) => {
-        event.stopPropagation();
-        repairLeak(leak.leak_id);
-      });
-    }
-  }
   if (state.markers && !state.editing) {
     const { estimate, truth, calm } = state.markers;
     if (truth) {
@@ -511,6 +494,25 @@ function draw() {
     }
   }
 
+  // Leak dots go above the AI's position markers so they can always be clicked to repair.
+  if (state.leaks && !state.editing) {
+    for (const leak of state.leaks.active) {
+      const p = pointOn(leak.location);
+      if (!p) continue;
+      const g = svg("g", { class: "active-leak" }, markerLayer);
+      for (const [i, dx] of [-5, 0, 5].entries()) {
+        svg("circle", { cx: p.x + dx, cy: p.y + 6, r: 2, class: "drip", style: `animation-delay:${i * 0.3}s` }, g);
+      }
+      svg("circle", { cx: p.x, cy: p.y, r: 5.5, class: "leak-dot" }, g);
+      svg("circle", { cx: p.x, cy: p.y, r: 13, class: "leak-hit" }, g);
+      svg("title", {}, g).textContent =
+        `Active leak${leak.work_order ? ` (${leak.work_order})` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
+      g.addEventListener("click", (event) => {
+        event.stopPropagation();
+        repairLeak(leak.leak_id);
+      });
+    }
+  }
   for (const sensor of state.network.sensors) {
     const bulb = svg("circle", { cx: sensor.x, cy: sensor.y, r: BULB_RADIUS, class: `bulb ${state.editing ? editBulbClass(sensor) : bulbClass(sensor)}` }, bulbLayer);
     svg("title", {}, bulb).textContent = state.editing
