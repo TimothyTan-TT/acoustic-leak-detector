@@ -4,11 +4,14 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from leak_analysis import LeakAnalyzer
+from leak_analysis.recordings.recording_store import RecordingStore
 from leak_detector.analysis.leak_analysis_gateway import LeakAnalysisGateway
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_store import LayoutStore
 from leak_detector.domain.pipe_network import PipeNetwork
+from leak_detector.recordings.recording_gateway import RecordingGateway
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
@@ -27,7 +30,8 @@ class AppBuilder:
         store = LayoutStore(Path(os.environ.get(self.LAYOUT_PATH_ENV, self.DEFAULT_LAYOUT_PATH)))
         layout = store.load() or DemoBuildingFactory().create_layout()
         planner = ScenarioPlanner(random.Random(self._seed))
-        gateway = LeakAnalysisGateway.create_default(seed=self._seed)
+        analyzer = LeakAnalyzer.load_default()
+        gateway = LeakAnalysisGateway(analyzer, LeakAnalysisGateway.synthesizers_for(self._seed))
         service = MonitoringService(
             PipeNetwork.from_layout(layout),
             planner,
@@ -36,4 +40,5 @@ class AppBuilder:
             layout_name=layout.name,
             telemetry=TelemetrySimulator(random.Random(self._seed)),
         )
-        return AppFactory(service).create()
+        recordings = RecordingGateway(analyzer, RecordingStore.default())
+        return AppFactory(service, recordings).create()

@@ -216,10 +216,56 @@
         <h2>Latest event</h2>
         <div id="report" class="report empty">No events yet. Run a simulation to begin.</div>
       </section>
+
+      <section class="card" id="recordings-card" hidden>
+        <h2>Recordings</h2>
+        <p class="hint">Upload a WAV recording from a pipe (a phone held against it works) to analyse it, or label it so the AI learns from it.</p>
+        <div class="form">
+          <label>WAV file<input type="file" id="rec-file" accept=".wav,audio/wav,audio/x-wav"></label>
+          <div class="grid2">
+            <label>Sensor<select id="rec-sensor"><option value="">Not on the map</option></select></label>
+            <label>Pipe<select id="rec-pipe"><option value="">Unknown</option></select></label>
+          </div>
+          <button type="button" id="rec-analyse" class="primary">Analyse recording</button>
+        </div>
+        <p class="error" id="rec-error" hidden></p>
+        <div id="rec-result" class="report"></div>
+        <details id="rec-train">
+          <summary>Label it and train the AI</summary>
+          <div class="form">
+            <label>What is in the recording
+              <select id="rec-label">
+                <option value="small_leak">Small leak</option>
+                <option value="large_leak">Large leak</option>
+                <option value="background_noise">Background noise</option>
+                <option value="no_leak">No leak (quiet pipe)</option>
+              </select>
+            </label>
+            <label id="rec-intensity-row">Leak intensity <output id="rec-intensity-out">0.25</output>
+              <input type="range" id="rec-intensity" min="0.05" max="0.5" step="0.05" value="0.25">
+            </label>
+            <label id="rec-noise-row" hidden>Noise source
+              <select id="rec-noise">
+                <option value="running_water">Running water</option>
+                <option value="fan">Fan</option>
+                <option value="tapping">Tapping</option>
+              </select>
+            </label>
+            <label>Notes (optional)<input type="text" id="rec-notes" maxlength="1000"></label>
+            <button type="button" id="rec-save">Save labelled recording</button>
+            <p class="hint" id="rec-count"></p>
+            <table class="log"><tbody id="rec-library"></tbody></table>
+            <button type="button" id="rec-retrain" class="primary" disabled>Retrain AI with saved recordings</button>
+            <p class="hint" id="rec-status"></p>
+            <p class="hint">Each slice of a real recording counts five times a simulated one, and simulated sound counts for less as more recordings are saved.</p>
+          </div>
+        </details>
+      </section>
     </aside>
 
   </main>
 
   <script src="/static/app.js" type="module"></script>
+  <script src="/static/recordings.js" type="module"></script>
 </body>
 </html>

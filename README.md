@@ -34,6 +34,16 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
   height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
   `LEAK_DETECTOR_LAYOUT_PATH` (default `~/.config/leak_detector/layout.json`).
+- **Recordings**: upload a WAV file (any sample rate, mono or stereo, up to 20 MB and
+  30 s used) to get the same AI verdict, spectrum, waveform and summary as a simulated
+  event. Or label it (small or large leak with an intensity, background noise, or no
+  leak) and press *Retrain AI*: the model retrains in the background on simulated sound
+  plus every saved recording and is swapped in when done. Each 1 s slice of a real
+  recording weighs 5x a simulated event, and simulated events count half as much once
+  50 recordings are saved. With 8 or more recordings, a quarter are held back to report
+  accuracy on real sound. Recordings are kept in `LEAK_ANALYSIS_RECORDINGS_DIR`
+  (default `~/.local/share/leak_analysis/recordings`) and `leak-analysis-train` uses
+  them too (`--simulated-only` to skip). Python app only; the browser demo hides it.
 - **AI analysis** (`src/leak_analysis`): waveform synthesis, a sound classifier
   trained on synthetic clips (including pump, traffic and aircon noise, and pipes from
   copper to uPVC), cross-correlation localisation, intensity and severity,
@@ -136,6 +146,11 @@ also publish the image to GitHub Container Registry.
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
+| POST | `/api/recordings/analyse?sensor_id=&pipe_id=` | Analyse a WAV file sent as the raw body (`Content-Type: audio/wav`) |
+| POST | `/api/recordings/analyses/{id}/summary` | AI summary for an analysed recording |
+| GET / POST | `/api/recordings` | List labelled recordings; save one (`?label=&intensity=&noise_source=&filename=`, WAV body) |
+| DELETE | `/api/recordings/{id}` | Delete a labelled recording |
+| GET / POST | `/api/recordings/retrain` | Retraining status; start retraining in the background |
 
 ## Assumptions (guesses to revisit)
 
@@ -146,3 +161,7 @@ also publish the image to GitHub Container Registry.
 - Each event is heard by the two online sensors that bracket the pipe it happens on.
 - The classifier is trained on the simulator's own synthetic sounds, so demo accuracy
   is optimistic; it needs real recordings before it means anything in the field.
+- Uploaded recordings are treated as one sensor at the recording's own gain. Very quiet
+  recordings can be flagged as a detached sensor and clipped ones as spikes. A phone
+  held against a pipe is not a clamp-on sensor, so real verdicts need labelled real
+  recordings before they can be trusted.

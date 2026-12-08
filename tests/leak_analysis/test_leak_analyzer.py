@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from leak_analysis.domain.analysis_result import AnalysisResult
@@ -14,8 +15,11 @@ from leak_analysis.domain.summary_source import SummarySource
 from leak_analysis.leak_analyzer import LeakAnalyzer
 from leak_analysis.model import model_trainer
 from leak_analysis.model.leak_classifier import LeakClassifier
+from leak_analysis.recordings.recording_store import RecordingStore
+from leak_analysis.recordings.wav_loader import WavLoader
 from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
 from leak_analysis.summary.template_summary_generator import TemplateSummaryGenerator
+from tests.leak_analysis.wav_bytes import encode, simulated_wav
 
 
 @pytest.fixture
@@ -91,8 +95,8 @@ def test_result_serialises_to_json(analyzer: LeakAnalyzer, sensors: list[SensorP
 def test_load_default_trains_and_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     original = model_trainer.ModelTrainer.__init__
 
-    def small(self, n_events=200, n_estimators=20, seed=1):  # type: ignore[no-untyped-def]
-        original(self, n_events=200, n_estimators=20, seed=1)
+    def small(self, n_events=200, n_estimators=20, seed=1, **kwargs):  # type: ignore[no-untyped-def]
+        original(self, n_events=200, n_estimators=20, seed=1, **kwargs)
 
     monkeypatch.setattr(model_trainer.ModelTrainer, "__init__", small)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -111,8 +115,8 @@ def test_load_default_retrains_outdated_model(
     monkeypatch.setattr(LeakClassifier, "FORMAT_VERSION", LeakClassifier.FORMAT_VERSION + 1)
     original = model_trainer.ModelTrainer.__init__
 
-    def small(self, n_events=80, n_estimators=10, seed=2):  # type: ignore[no-untyped-def]
-        original(self, n_events=80, n_estimators=10, seed=2)
+    def small(self, n_events=80, n_estimators=10, seed=2, **kwargs):  # type: ignore[no-untyped-def]
+        original(self, n_events=80, n_estimators=10, seed=2, **kwargs)
 
     monkeypatch.setattr(model_trainer.ModelTrainer, "__init__", small)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -148,3 +152,40 @@ def test_leak_under_building_noise_on_upvc_still_found(
     result = analyzer.analyze(event, include_summary=False)
     assert result.label is spec.kind
     assert result.primary_sensor_id == "A"
+
+
+def test_analyse_uploaded_leak_recording(analyzer: LeakAnalyzer) -> None:
+    clip = WavLoader().load(simulated_wav(ScenarioSpec.leak(0.9, 3.0), seed=12))
+    result = analyzer.analyze_recording(clip, sensor_id="S7", pipe_id="riser")
+    assert result.label is LeakKind.LARGE_LEAK
+    assert result.primary_sensor_id == "S7"
+    assert result.secondary_sensor_id is None
+    assert result.estimated_leak_position_m is None
+    assert result.summary == ""
+
+
+def test_silent_recording_is_a_fault(analyzer: LeakAnalyzer) -> None:
+    clip = WavLoader().load(encode(np.zeros(8000, dtype=np.int16), 8000))
+    result = analyzer.analyze_recording(clip, include_summary=True)
+    assert result.label is None
+    assert result.sensor_faults[0].fault_kind is FaultKind.FLAT_LINE
+    assert "fault" in result.summary
+
+
+def test_retrain_swaps_and_saves_model(
+    trained_classifier: LeakClassifier, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = model_trainer.ModelTrainer.__init__
+
+    def small(self, n_events=80, n_estimators=10, seed=3, **kwargs):  # type: ignore[no-untyped-def]
+        original(self, n_events=80, n_estimators=10, seed=3, **kwargs)
+
+    monkeypatch.setattr(model_trainer.ModelTrainer, "__init__", small)
+    path = tmp_path / "model.joblib"
+    analyzer = LeakAnalyzer(trained_classifier, TemplateSummaryGenerator(), model_path=path)
+    store = RecordingStore(tmp_path / "recs")
+    store.save(WavLoader().load(simulated_wav(ScenarioSpec.leak(0.4, 2.0))), LeakKind.SMALL_LEAK)
+    report = analyzer.retrain(store.load_all(), n_events=80)
+    assert report.info.n_real_recordings == 1
+    assert analyzer.model_info() == report.info
+    assert LeakClassifier.load(path).info == report.info

@@ -18,3 +18,5 @@ class ModelInfo(BaseModel):
     intensity_mae: float
     trained_at: datetime
     seed: int
+    n_real_recordings: int = 0
+    real_validation_accuracy: float | None = None

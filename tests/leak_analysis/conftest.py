@@ -1,11 +1,20 @@
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
 from leak_analysis.domain.sensor_placement import SensorPlacement
 from leak_analysis.model.leak_classifier import LeakClassifier
 from leak_analysis.model.model_trainer import ModelTrainer
+from leak_analysis.recordings.recording_store import RecordingStore
 from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
+
+
+@pytest.fixture(autouse=True)
+def isolated_recordings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "recordings"
+    monkeypatch.setenv(RecordingStore.DIR_ENV, str(folder))
+    return folder
 
 
 @pytest.fixture(scope="session")

@@ -214,3 +214,10 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 .night-flow.leak_suspected strong { color: var(--red); }
 .night-flow.clear strong { color: var(--ok); }
 .night-flow.in_progress strong { color: #7fa7e8; }
+
+/* Recordings panel */
+#rec-result:empty { display: none; }
+#rec-result { margin-top: 12px; }
+#rec-library td { padding: 4px 6px; }
+#rec-library button.small { margin-left: 0; }
+input[type="file"] { font: inherit; color: var(--muted); }

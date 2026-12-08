@@ -44,23 +44,27 @@ class LeakClassifier:
 
     def fit(self, dataset: LabelledDataset) -> None:
         """Train both the classifier and the intensity regressor."""
-        self._classifier.fit(dataset.features, dataset.labels)
+        self._classifier.fit(dataset.features, dataset.labels, sample_weight=dataset.weights)
         leaks = np.isin(dataset.labels, [LeakKind.SMALL_LEAK.value, LeakKind.LARGE_LEAK.value])
         if not leaks.any():
             raise ValueError("training data contains no leaks")
-        self._regressor.fit(dataset.features[leaks], dataset.intensities[leaks])
+        self._regressor.fit(dataset.features[leaks], dataset.intensities[leaks], sample_weight=dataset.weights[leaks])
         self._fitted = True
 
     def predict(self, features: NDArray[np.float64]) -> ClassPrediction:
         """Classify one event's feature vector."""
+        return self.predict_average(features.reshape(1, -1))
+
+    def predict_average(self, features: NDArray[np.float64]) -> ClassPrediction:
+        """Classify several slices of one recording by averaging their probabilities."""
         self._require_fitted()
-        row = features.reshape(1, -1)
-        probabilities = self._classifier.predict_proba(row)[0]
+        rows = np.atleast_2d(features)
+        probabilities = self._classifier.predict_proba(rows).mean(axis=0)
         by_class = dict.fromkeys(LeakKind, 0.0)
         for name, p in zip(self._classifier.classes_, probabilities, strict=True):
             by_class[LeakKind(str(name))] = float(p)
         label = max(by_class, key=lambda kind: by_class[kind])
-        intensity = float(np.clip(self._regressor.predict(row)[0], 0.0, 1.0)) if label.is_leak else 0.0
+        intensity = float(np.clip(self._regressor.predict(rows).mean(), 0.0, 1.0)) if label.is_leak else 0.0
         return ClassPrediction(label=label, probabilities=by_class, intensity=intensity)
 
     def predict_labels(self, features: NDArray[np.float64]) -> NDArray[np.str_]:
