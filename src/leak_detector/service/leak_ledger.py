@@ -1,0 +1,78 @@
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+
+from leak_detector.domain.pipe_location import PipeLocation
+from leak_detector.service.active_leak import ActiveLeak
+from leak_detector.service.leak_ledger_view import LeakLedgerView
+
+
+class LeakLedger:
+    """Tracks simulated leaks that are still running and the water they waste.
+
+    The demo clock runs fast (one real second is one building minute) so losses
+    add up visibly. Flow and water price are demo assumptions.
+    """
+
+    DEMO_MINUTES_PER_SECOND = 1.0
+    PRICE_SGD_PER_M3 = 1.50
+    MAX_ACTIVE = 8
+
+    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._active: dict[str, ActiveLeak] = {}
+        self._lost_by_repaired_l = 0.0
+
+    @staticmethod
+    def flow_for(intensity: float) -> float:
+        """Leak flow in L/min for a simulated intensity (0.5 to 15 L/min, a demo guess)."""
+        return round(0.5 + 14.5 * intensity, 1)
+
+    def add(self, leak_id: str, location: PipeLocation, intensity: float, work_order: str | None) -> None:
+        if len(self._active) >= self.MAX_ACTIVE:
+            self.repair(next(iter(self._active)))
+        self._active[leak_id] = ActiveLeak(
+            leak_id=leak_id,
+            location=location,
+            flow_lpm=self.flow_for(intensity),
+            started_at=self._clock(),
+            work_order=work_order,
+        )
+
+    def repair(self, leak_id: str) -> bool:
+        leak = self._active.pop(leak_id, None)
+        if leak is None:
+            return False
+        self._lost_by_repaired_l += self._lost(leak, self._clock())
+        return True
+
+    def repair_all(self) -> int:
+        count = len(self._active)
+        for leak_id in list(self._active):
+            self.repair(leak_id)
+        return count
+
+    def keep_pipes(self, pipe_ids: Iterable[str]) -> None:
+        """Forget leaks on pipes that were removed from the building (their losses still count)."""
+        keep = set(pipe_ids)
+        for leak_id, leak in list(self._active.items()):
+            if leak.location.pipe_id not in keep:
+                self.repair(leak_id)
+
+    def view(self) -> LeakLedgerView:
+        now = self._clock()
+        active = [
+            leak.model_copy(update={"water_lost_l": round(self._lost(leak, now), 1)}) for leak in self._active.values()
+        ]
+        lost = self._lost_by_repaired_l + sum(leak.water_lost_l for leak in active)
+        return LeakLedgerView(
+            active=active,
+            leak_flow_lpm=round(sum(leak.flow_lpm for leak in active), 1),
+            water_lost_l=round(lost, 1),
+            cost_sgd=round(lost / 1000 * self.PRICE_SGD_PER_M3, 2),
+            demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND,
+            price_sgd_per_m3=self.PRICE_SGD_PER_M3,
+        )
+
+    def _lost(self, leak: ActiveLeak, now: datetime) -> float:
+        minutes = max((now - leak.started_at).total_seconds(), 0.0) * self.DEMO_MINUTES_PER_SECOND
+        return leak.flow_lpm * minutes

@@ -22,3 +22,6 @@ class AcousticAnalysis(BaseModel):
     sensor_faults: list[SensorFaultReport]
     sample_rate_hz: int
     waveforms: dict[str, list[float]]
+    spectra: dict[str, list[float]]
+    loudness_alarm: bool
+    loudest_level_dbfs: float

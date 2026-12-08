@@ -7,6 +7,7 @@ from leak_detector.api.sensor_status_update import SensorStatusUpdate
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
+from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
@@ -68,6 +69,21 @@ class ApiRouterFactory:
         def generate_layout(parameters: LayoutParameters) -> BuildingLayout:
             service.replace_layout(DemoBuildingFactory().create_layout(parameters))
             return service.layout()
+
+        @router.get("/leaks")
+        def get_leaks() -> LeakLedgerView:
+            return service.leaks()
+
+        @router.delete("/leaks/{leak_id}")
+        def repair_leak(leak_id: str) -> LeakLedgerView:
+            if not service.repair_leak(leak_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"No active leak {leak_id}")
+            return service.leaks()
+
+        @router.delete("/leaks")
+        def repair_all_leaks() -> LeakLedgerView:
+            service.repair_all_leaks()
+            return service.leaks()
 
         @router.get("/model")
         def get_model() -> ModelDescription:

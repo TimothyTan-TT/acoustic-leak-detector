@@ -18,3 +18,4 @@ class SimulationOutcome(BaseModel):
     analysis: AcousticAnalysis | None
     location_error_m: float | None
     note: str | None = None
+    work_order: str | None = None

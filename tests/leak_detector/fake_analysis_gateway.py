@@ -37,6 +37,9 @@ class FakeAnalysisGateway:
             sensor_faults=faults,
             sample_rate_hz=8000,
             waveforms={primary: [0.0, 0.1, -0.1], secondary: [0.0, 0.05, -0.05]},
+            spectra={primary: [-60.0] * 6, secondary: [-62.0] * 6},
+            loudness_alarm=is_leak or bool(plan.background),
+            loudest_level_dbfs=-30.0 if is_leak else -45.0,
         )
 
     def summarise(self, event_id: str) -> EventSummary:

@@ -77,3 +77,29 @@ def test_layout_edit_and_generate(client: TestClient) -> None:
     generated = client.post("/api/layout/generate", json={"floors": 6}).json()
     assert len(generated["sensors"]) == 25
     assert client.post("/api/layout/generate", json={"floors": 0}).status_code == 422
+
+
+def test_active_leaks_and_repair(client: TestClient) -> None:
+    outcome = client.post("/api/simulations", json={"event_type": "leak", "pipe_id": "P-L1-W", "intensity": 0.5}).json()
+    assert outcome["work_order"] == "WO-101"
+    leaks = client.get("/api/leaks").json()
+    assert [leak["leak_id"] for leak in leaks["active"]] == [outcome["event_id"]]
+    assert leaks["leak_flow_lpm"] == 7.8
+    client.post("/api/simulations", json={"event_type": "fan"})
+    assert len(client.get("/api/leaks").json()["active"]) == 1
+    assert client.delete(f"/api/leaks/{outcome['event_id']}").json()["active"] == []
+    assert client.delete("/api/leaks/missing").status_code == 404
+    client.post("/api/simulations", json={"event_type": "leak"})
+    assert client.delete("/api/leaks").json()["active"] == []
+
+
+def test_conditions_and_coverage(client: TestClient) -> None:
+    body = {"event_type": "fan", "material": "upvc", "background": ["pump", "aircon"]}
+    outcome = client.post("/api/simulations", json=body).json()
+    assert outcome["scenario"]["material"] == "upvc"
+    assert outcome["scenario"]["background"] == ["pump", "aircon"]
+    assert client.post("/api/simulations", json={"material": "lead"}).status_code == 422
+    client.put("/api/sensors/L1-W/status", json={"status": "offline"})
+    pipes = {p["pipe_id"]: p["covered"] for p in client.get("/api/network").json()["pipes"]}
+    assert pipes["P-L1-W"] is False
+    assert pipes["P-L1-E1"] is True

@@ -2,6 +2,7 @@ from pydantic import BaseModel
 
 from leak_detector.api.pipe_view import PipeView
 from leak_detector.api.sensor_view import SensorView
+from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_network import PipeNetwork
 
 
@@ -25,6 +26,7 @@ class NetworkView(BaseModel):
                     start_sensor_id=p.start_sensor_id,
                     end_sensor_id=p.end_sensor_id,
                     length_m=p.length_m,
+                    covered=network.run_for(PipeLocation(pipe_id=p.pipe_id, offset_m=p.length_m / 2)) is not None,
                 )
                 for p in network.pipes
             ],

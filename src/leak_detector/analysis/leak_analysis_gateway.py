@@ -13,11 +13,16 @@ from leak_analysis import (
     WaveformSynthesizer,
 )
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
+from leak_detector.analysis.background_noise_mixer import BackgroundNoiseMixer
 from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.loudness_alarm import LoudnessAlarm
 from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.analysis.octave_spectrum import OctaveSpectrum
 from leak_detector.analysis.sensor_fault_report import SensorFaultReport
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.simulation.event_type import EventType
+from leak_detector.simulation.fault_kind import FaultKind as DetectorFaultKind
+from leak_detector.simulation.pipe_material import PipeMaterial
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 
 
@@ -33,16 +38,35 @@ class LeakAnalysisGateway:
     WAVEFORM_WINDOW_S = 0.25
     WAVEFORM_POINTS = 500
 
-    def __init__(self, analyzer: LeakAnalyzer, synthesizer: WaveformSynthesizer) -> None:
+    def __init__(
+        self,
+        analyzer: LeakAnalyzer,
+        synthesizers: dict[PipeMaterial, WaveformSynthesizer],
+        mixer: BackgroundNoiseMixer | None = None,
+    ) -> None:
+        if set(synthesizers) != set(PipeMaterial):
+            raise ValueError("A synthesizer is needed for every pipe material")
         self._analyzer = analyzer
-        self._synthesizer = synthesizer
+        self._synthesizers = synthesizers
+        self._sample_rate_hz = synthesizers[PipeMaterial.COPPER].sample_rate_hz
+        self._mixer = mixer or BackgroundNoiseMixer(self._sample_rate_hz)
+        self._spectrum = OctaveSpectrum()
+        self._alarm = LoudnessAlarm()
         self._results: OrderedDict[str, AnalysisResult] = OrderedDict()
         self._lock = threading.Lock()
 
     @classmethod
     def create_default(cls, seed: int | None = None) -> "LeakAnalysisGateway":
         """Load (or train on first use) the default model and a matching synthesizer."""
-        return cls(LeakAnalyzer.load_default(), WaveformSynthesizer(seed=seed))
+        return cls(LeakAnalyzer.load_default(), cls.synthesizers_for(seed))
+
+    @staticmethod
+    def synthesizers_for(seed: int | None = None) -> dict[PipeMaterial, WaveformSynthesizer]:
+        """One synthesizer per pipe material, differing only in how fast sound fades."""
+        return {
+            material: WaveformSynthesizer(seed=seed, attenuation_per_m=material.attenuation_per_m)
+            for material in PipeMaterial
+        }
 
     def analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> AcousticAnalysis:
         sensors = [
@@ -50,13 +74,27 @@ class LeakAnalysisGateway:
             SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
         ]
         spec = self._spec_for(plan, run.position_of(plan.location))
-        event = self._synthesizer.synthesize(spec, sensors, event_id=event_id, pipe_id=plan.location.pipe_id)
+        event = self._synthesizers[plan.material].synthesize(
+            spec, sensors, event_id=event_id, pipe_id=plan.location.pipe_id
+        )
+        if plan.background:
+            event = event.model_copy(
+                update={
+                    "readings": [
+                        r
+                        if self._is_dead(plan, r.sensor_id)
+                        else r.model_copy(update={"samples": self._mixer.mix(r.samples, plan.background)})
+                        for r in event.readings
+                    ]
+                }
+            )
         result = self._analyzer.analyze(event, include_summary=False)
         with self._lock:
             self._results[event_id] = result
             while len(self._results) > self.CACHE_SIZE:
                 self._results.popitem(last=False)
         position = result.estimated_leak_position_m
+        loudest = max(self._alarm.level_dbfs(r.samples) for r in event.readings)
         return AcousticAnalysis(
             label=None if result.label is None else str(result.label),
             is_leak=result.is_leak,
@@ -72,8 +110,11 @@ class LeakAnalysisGateway:
                 SensorFaultReport(sensor_id=f.sensor_id, fault_kind=str(f.fault_kind), detail=f.detail)
                 for f in result.sensor_faults
             ],
-            sample_rate_hz=self._synthesizer.sample_rate_hz,
+            sample_rate_hz=self._sample_rate_hz,
             waveforms=self._waveforms(event),
+            spectra={r.sensor_id: self._spectrum.levels(r.samples, r.sample_rate_hz) for r in event.readings},
+            loudness_alarm=self._alarm.trips(loudest),
+            loudest_level_dbfs=loudest,
         )
 
     def summarise(self, event_id: str) -> EventSummary:
@@ -95,6 +136,14 @@ class LeakAnalysisGateway:
             validation_accuracy=info.validation_accuracy,
             n_training_samples=info.n_training_samples,
             class_names=info.class_names,
+        )
+
+    @staticmethod
+    def _is_dead(plan: ScenarioPlan, sensor_id: str) -> bool:
+        """A flat-lined or detached sensor hears nothing, building noise included."""
+        return plan.faulty_sensor_id == sensor_id and plan.fault_kind in (
+            DetectorFaultKind.FLAT_LINE,
+            DetectorFaultKind.DETACHED,
         )
 
     @staticmethod

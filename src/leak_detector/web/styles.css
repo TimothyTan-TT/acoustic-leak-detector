@@ -42,7 +42,7 @@ svg#network { width: 100%; height: auto; display: block; }
 /* Network drawing */
 .pipe { stroke: var(--pipe); stroke-width: 7; stroke-linecap: round; }
 .pipe.active { stroke: var(--pipe-active); }
-.pipe-hit { stroke: transparent; stroke-width: 18; cursor: help; }
+.pipe-hit { stroke: transparent; stroke-width: 18; cursor: crosshair; }
 .floor-label { fill: var(--muted); font-size: 13px; }
 .sensor-label { fill: var(--muted); font-size: 11px; pointer-events: none; }
 .bulb { cursor: pointer; stroke: var(--bg); stroke-width: 2; transition: fill 0.3s; }
@@ -130,3 +130,29 @@ svg#network.editing { cursor: crosshair; background: repeating-linear-gradient(0
 .bulb.edit.selected { fill: var(--text); stroke: var(--accent); stroke-width: 3; }
 .bulb.edit.pending { fill: var(--yellow); }
 .pipe.selected { stroke: var(--accent); }
+
+/* Merged from the teammate's simulator: water loss, conditions, spectrum, leaks, coverage */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kpis div { background: var(--card); padding: 8px 10px; }
+.kpis span { display: block; font-size: 0.72rem; color: var(--muted); }
+.kpis strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi-foot { justify-content: space-between; margin-top: 8px; flex-wrap: nowrap; }
+.kpi-foot button { white-space: nowrap; flex: none; }
+.small { font-size: 0.75rem; }
+.conditions { margin: 0 0 12px; }
+.chk { flex-direction: row !important; align-items: center; gap: 6px !important; color: var(--text) !important; }
+.dot.leak { background: var(--red); box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.35); }
+.dash { width: 18px; height: 0; border-top: 3px dashed var(--offline); display: inline-block; }
+.gap { stroke: var(--offline); stroke-width: 15; stroke-dasharray: 3 5; opacity: 0.6; pointer-events: none; }
+.active-leak { cursor: pointer; }
+.leak-dot { fill: var(--red); stroke: var(--text); stroke-width: 1.5; }
+.drip { fill: var(--red); animation: drip 1.2s linear infinite; }
+@keyframes drip { from { transform: translateY(0); opacity: 1; } to { transform: translateY(16px); opacity: 0; } }
+.spectrum-wrap { margin-top: 12px; }
+.spectrum { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; align-items: end; height: 120px; }
+.sbar { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; font-size: 0.7rem; border-radius: 4px; }
+.sbar.band { background: rgba(76, 141, 255, 0.12); }
+.sbar i { display: block; background: var(--accent); border-radius: 3px 3px 0 0; margin: 0 6px; }
+.sbar b { font-weight: 500; color: var(--muted); }
+.sbar span { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .drip, .bulb.alert-red, .bulb.alert-yellow { animation: none; } }

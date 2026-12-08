@@ -27,16 +27,18 @@
           <li><span class="dot yellow"></span>Second sensor</li>
           <li><span class="dot offline"></span>Offline</li>
           <li><span class="dot fault"></span>Sensor fault</li>
+          <li><span class="dot leak"></span>Active leak</li>
+          <li><span class="dash"></span>Coverage gap</li>
         </ul>
       </div>
       <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
-      <p class="hint">Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
+      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a red leak dot to repair it. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
 
     <section class="card log-card">
       <h2>Event log</h2>
       <table class="log">
-        <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Sensors</th><th>Position error</th></tr></thead>
+        <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Loudness alarm</th><th>Sensors</th><th>Position error</th></tr></thead>
         <tbody id="log-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
       </table>
     </section>
@@ -84,8 +86,35 @@
         </details>
       </section>
 
+      <section class="card kpi-card">
+        <div class="kpis">
+          <div><span>Active leaks</span><strong id="k-active">0</strong></div>
+          <div><span>Leak flow (L/min)</span><strong id="k-flow">0.0</strong></div>
+          <div><span>Water lost</span><strong id="k-lost">0 L</strong></div>
+          <div><span>Cost of loss</span><strong id="k-cost">S$0.00</strong></div>
+        </div>
+        <div class="row kpi-foot">
+          <span class="muted small">Leaks keep running until repaired. Demo clock: 1 s = 1 building minute; water at S$1.50/m³.</span>
+          <button type="button" id="btn-repair-all" class="small">Repair all</button>
+        </div>
+      </section>
+
       <section class="card" id="simulate-card">
         <h2>Simulate</h2>
+        <form id="conditions" class="form conditions" onsubmit="return false">
+          <label>Pipe material
+            <select name="material">
+              <option value="copper">Copper</option>
+              <option value="upvc">uPVC plastic (sound fades ~3× faster)</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>Background noise</legend>
+            <label class="chk"><input type="checkbox" name="background" value="pump"> Pump running</label>
+            <label class="chk"><input type="checkbox" name="background" value="traffic"> Road traffic</label>
+            <label class="chk"><input type="checkbox" name="background" value="aircon"> Aircon units</label>
+          </fieldset>
+        </form>
         <div class="row">
           <button id="btn-random" class="primary">Random event</button>
           <label class="toggle"><input type="checkbox" id="auto-toggle"> Auto every

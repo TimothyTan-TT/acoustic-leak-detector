@@ -11,6 +11,8 @@ from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
+from leak_detector.service.leak_ledger import LeakLedger
+from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.event_type import EventType
@@ -29,14 +31,18 @@ class MonitoringService:
         network: PipeNetwork,
         planner: ScenarioPlanner,
         gateway: AnalysisGateway,
+        *,
         store: LayoutStore | None = None,
         layout_name: str = "Demo building",
+        ledger: LeakLedger | None = None,
     ) -> None:
         self._network = network
         self._layout_name = layout_name
         self._planner = planner
         self._gateway = gateway
         self._store = store or LayoutStore(None)
+        self._ledger = ledger or LeakLedger()
+        self._work_orders = 0
         self._history: OrderedDict[str, SimulationOutcome] = OrderedDict()
         self._summaries: dict[str, EventSummary] = {}
         self._lock = threading.Lock()
@@ -56,6 +62,7 @@ class MonitoringService:
             network.copy_statuses_from(self._network)
             self._network = network
             self._layout_name = layout.name
+            self._ledger.keep_pipes(p.pipe_id for p in layout.pipes)
             self._store.save(layout)
 
     def simulate(self, request: SimulationRequest) -> SimulationOutcome:
@@ -69,8 +76,22 @@ class MonitoringService:
             else:
                 self._check_fault_target(plan, run)
                 outcome = self._analyse(event_id, plan, run)
+            if plan.event_type is EventType.LEAK:
+                self._ledger.add(outcome.event_id, plan.location, plan.intensity, outcome.work_order)
             self._remember(outcome)
             return outcome
+
+    def leaks(self) -> LeakLedgerView:
+        with self._lock:
+            return self._ledger.view()
+
+    def repair_leak(self, leak_id: str) -> bool:
+        with self._lock:
+            return self._ledger.repair(leak_id)
+
+    def repair_all_leaks(self) -> int:
+        with self._lock:
+            return self._ledger.repair_all()
 
     def summarise(self, event_id: str) -> EventSummary:
         """AI summary for an analysed event. Cached, because it may call an LLM."""
@@ -108,6 +129,10 @@ class MonitoringService:
         error = None
         if analysis.estimated_location is not None and plan.event_type is not EventType.SENSOR_FAULT:
             error = round(abs(run.position_of(analysis.estimated_location) - run.position_of(plan.location)), 2)
+        work_order = None
+        if analysis.is_leak:
+            self._work_orders += 1
+            work_order = f"WO-{100 + self._work_orders}"
         return SimulationOutcome(
             event_id=event_id,
             created_at=datetime.now(UTC),
@@ -115,6 +140,7 @@ class MonitoringService:
             listening_sensor_ids=[run.start_sensor_id, run.end_sensor_id],
             analysis=analysis,
             location_error_m=error,
+            work_order=work_order,
         )
 
     def _unheard(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:

@@ -27,5 +27,7 @@ class AppBuilder:
         layout = store.load() or DemoBuildingFactory().create_layout()
         planner = ScenarioPlanner(random.Random(self._seed))
         gateway = LeakAnalysisGateway.create_default(seed=self._seed)
-        service = MonitoringService(PipeNetwork.from_layout(layout), planner, gateway, store, layout.name)
+        service = MonitoringService(
+            PipeNetwork.from_layout(layout), planner, gateway, store=store, layout_name=layout.name
+        )
         return AppFactory(service).create()

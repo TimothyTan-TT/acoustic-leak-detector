@@ -49,6 +49,8 @@ class ScenarioPlanner:
             intensity=intensity,
             faulty_sensor_id=faulty_sensor_id,
             fault_kind=fault_kind,
+            material=request.material,
+            background=tuple(dict.fromkeys(request.background)),
         )
 
     def _random_event_type(self) -> EventType:

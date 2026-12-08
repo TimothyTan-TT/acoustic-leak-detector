@@ -35,9 +35,14 @@ class WaveformSynthesizer:
         duration_s: float = 1.0,
         wave_speed_m_s: float = 1200.0,
         seed: int | None = None,
+        attenuation_per_m: float | None = None,
     ) -> None:
         if sample_rate_hz <= 0 or duration_s <= 0 or wave_speed_m_s <= 0:
             raise ValueError("sample rate, duration and wave speed must be positive")
+        if attenuation_per_m is not None and attenuation_per_m < 0:
+            raise ValueError("attenuation must not be negative")
+        # Plastic pipes damp sound faster than metal ones, so callers can raise this.
+        self._attenuation_per_m = self.ATTENUATION_PER_M if attenuation_per_m is None else attenuation_per_m
         self._sample_rate_hz = sample_rate_hz
         self._n_samples = round(sample_rate_hz * duration_s)
         self._wave_speed_m_s = wave_speed_m_s
@@ -102,7 +107,7 @@ class WaveformSynthesizer:
         delay = self._delay_samples(distance_m)
         start = max_delay - delay
         coupling = self._rng.uniform(0.8, 1.2)
-        gain = coupling * float(np.exp(-self.ATTENUATION_PER_M * distance_m))
+        gain = coupling * float(np.exp(-self._attenuation_per_m * distance_m))
         return gain * source[start : start + self._n_samples]
 
     def _ambient(self) -> FloatArray:

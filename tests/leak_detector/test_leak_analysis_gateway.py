@@ -2,14 +2,16 @@
 
 import pytest
 
-from leak_analysis import LeakAnalyzer, WaveformSynthesizer
+from leak_analysis import LeakAnalyzer
 from leak_analysis.model.model_trainer import ModelTrainer
 from leak_analysis.summary.template_summary_generator import TemplateSummaryGenerator
 from leak_detector.analysis.leak_analysis_gateway import LeakAnalysisGateway
 from leak_detector.domain.pipe_location import PipeLocation
 from leak_detector.domain.pipe_network import PipeNetwork
+from leak_detector.simulation.background_noise import BackgroundNoise
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.fault_kind import FaultKind
+from leak_detector.simulation.pipe_material import PipeMaterial
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 
 
@@ -17,7 +19,7 @@ from leak_detector.simulation.scenario_plan import ScenarioPlan
 def gateway() -> LeakAnalysisGateway:
     model, _ = ModelTrainer(n_events=600, n_estimators=60, seed=7).train()
     analyzer = LeakAnalyzer(model, TemplateSummaryGenerator())
-    return LeakAnalysisGateway(analyzer, WaveformSynthesizer(seed=3))
+    return LeakAnalysisGateway(analyzer, LeakAnalysisGateway.synthesizers_for(3))
 
 
 def plan(event_type: EventType, offset_m: float = 4.0, intensity: float = 0.8, **fault: object) -> ScenarioPlan:
@@ -72,3 +74,35 @@ def test_unknown_event_cannot_be_summarised(gateway: LeakAnalysisGateway) -> Non
 
 def test_model_is_described(gateway: LeakAnalysisGateway) -> None:
     assert gateway.describe_model().model_type
+
+
+def test_material_and_background_noise(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
+    quiet = plan(EventType.SENSOR_FAULT, intensity=0.0, faulty_sensor_id="L2-E2", fault_kind=FaultKind.DETACHED)
+    noisy = quiet.model_copy(update={"background": (BackgroundNoise.PUMP, BackgroundNoise.TRAFFIC)})
+    run = network.run_for(quiet.location)
+    assert run is not None
+    calm = gateway.analyse("evt-6", quiet, run)
+    loud = gateway.analyse("evt-7", noisy, run)
+    assert not calm.loudness_alarm
+    assert loud.loudness_alarm
+    assert loud.loudest_level_dbfs > calm.loudest_level_dbfs
+    # The detached sensor hears nothing, building noise included, so it is still flagged.
+    assert [f.sensor_id for f in loud.sensor_faults] == ["L2-E2"]
+    assert set(loud.spectra) == {"L2-E1", "L2-E2"}
+    assert len(loud.spectra["L2-E1"]) == 6
+
+
+def test_plastic_pipe_is_quieter_far_away(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
+    copper = plan(EventType.LEAK, offset_m=1.0, intensity=0.9)
+    plastic = copper.model_copy(update={"material": PipeMaterial.UPVC})
+    run = network.run_for(copper.location)
+    assert run is not None
+    far = "L2-E2"
+    a = gateway.analyse("evt-8", copper, run).spectra[far]
+    b = gateway.analyse("evt-9", plastic, run).spectra[far]
+    assert max(b[2:5]) < max(a[2:5])
+
+
+def test_every_material_needs_a_synthesizer() -> None:
+    with pytest.raises(ValueError, match="every pipe material"):
+        LeakAnalysisGateway(LeakAnalyzer.__new__(LeakAnalyzer), {})

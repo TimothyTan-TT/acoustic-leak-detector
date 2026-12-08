@@ -31,3 +31,8 @@ def test_unknown_faulty_sensor_rejected(sensors: list[SensorPlacement]) -> None:
     spec = ScenarioSpec(kind=LeakKind.NO_LEAK, faulty_sensor_id="Z", fault_kind="flat_line")
     with pytest.raises(ValueError, match="unknown faulty sensor"):
         WaveformSynthesizer().synthesize(spec, sensors, "e", "p")
+
+
+def test_rejects_negative_attenuation() -> None:
+    with pytest.raises(ValueError, match="attenuation"):
+        WaveformSynthesizer(attenuation_per_m=-0.1)

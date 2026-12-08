@@ -14,6 +14,7 @@ const state = {
   busy: false,
   autoTimer: null,
   log: [],
+  leaks: null, // active leaks and water-loss totals from /api/leaks
   editing: false,
   draft: null, // { name, sensors, pipes } while the building editor is open
   tool: "move",
@@ -110,14 +111,36 @@ function draw() {
     const selected = state.selected?.kind === "pipe" && state.selected.id === pipe.pipe_id;
     const active = state.editing ? (selected ? " selected" : "") : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
     svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe${active}` }, pipesLayer);
+    if (!state.editing && pipe.covered === false) {
+      const gap = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "gap" }, pipesLayer);
+      svg("title", {}, gap).textContent = "Coverage gap: no two working sensors bracket this pipe";
+    }
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
-    svg("title", {}, hit).textContent = `${pipe.label} · ${pipe.length_m} m (${pipe.pipe_id})`;
+    svg("title", {}, hit).textContent = `${pipe.label} · ${pipe.length_m} m (${pipe.pipe_id}). Click to simulate an event here.`;
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
       if (state.editing) onEditPipeClick(pipe);
+      else runAtPipe(pipe, event);
     });
   }
 
+  if (state.leaks && !state.editing) {
+    for (const leak of state.leaks.active) {
+      const p = pointOn(leak.location);
+      if (!p) continue;
+      const g = svg("g", { class: "active-leak" }, markerLayer);
+      for (const [i, dx] of [-5, 0, 5].entries()) {
+        svg("circle", { cx: p.x + dx, cy: p.y + 6, r: 2, class: "drip", style: `animation-delay:${i * 0.3}s` }, g);
+      }
+      svg("circle", { cx: p.x, cy: p.y, r: 5.5, class: "leak-dot" }, g);
+      svg("title", {}, g).textContent =
+        `Active leak${leak.work_order ? ` (${leak.work_order})` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
+      g.addEventListener("click", (event) => {
+        event.stopPropagation();
+        repairLeak(leak.leak_id);
+      });
+    }
+  }
   if (state.markers && !state.editing) {
     const { estimate, truth, calm } = state.markers;
     if (truth) {
@@ -254,11 +277,13 @@ function renderReport(outcome) {
     : "";
 
   report.innerHTML = `
-    <div class="banner ${verdict.kind}">${verdict.text}
+    <div class="banner ${verdict.kind}">${verdict.text}${outcome.work_order ? ` · ${outcome.work_order}` : ""}
       <small>Closest: ${esc(sensorName(analysis.primary_sensor_id))} · Second: ${esc(sensorName(analysis.secondary_sensor_id))}</small>
     </div>
     <dl class="facts">
       <dt>Confidence</dt><dd>${percent(analysis.confidence)}</dd>
+      <dt>Loudness alarm</dt><dd>${loudnessText(outcome)}</dd>
+      <dt>Conditions</dt><dd>${scenario.material === "upvc" ? "uPVC plastic pipe" : "Copper pipe"}${scenario.background?.length ? `, ${scenario.background.map(pretty).join(", ")} noise` : ", quiet building"}</dd>
       ${leakFacts}
       <dt>Estimated at</dt><dd>${describeLocation(analysis.estimated_location)}</dd>
       <dt>Simulated</dt><dd>${simulated}</dd>
@@ -267,7 +292,68 @@ function renderReport(outcome) {
     </dl>
     ${probRows ? `<div class="probs">${probRows}</div>` : ""}
     <div class="summary" id="summary"><span class="muted">Writing AI summary…</span></div>`;
+  appendSpectrum(report, analysis);
   appendWaveforms(report, outcome);
+}
+
+function loudnessText(outcome) {
+  const a = outcome.analysis;
+  const right = a.loudness_alarm === (outcome.scenario.event_type === "leak");
+  return `${a.loudness_alarm ? "would alarm" : "would stay quiet"} (loudest ${a.loudest_level_dbfs.toFixed(0)} dBFS) · ${right ? "right" : "wrong"}`;
+}
+
+const BANDS = ["125", "250", "500", "1k", "2k", "4k"];
+
+function appendSpectrum(container, analysis) {
+  const id = analysis.primary_sensor_id ?? Object.keys(analysis.spectra)[0];
+  const levels = analysis.spectra?.[id];
+  if (!levels) return;
+  const wrap = document.createElement("div");
+  wrap.className = "spectrum-wrap";
+  const top = Math.max(...levels);
+  const bars = levels
+    .map((v, i) => {
+      const h = Math.max(2, Math.min(100, ((v - (top - 45)) / 45) * 100)); // 45 dB window under the loudest band
+      const leakBand = i >= 2 && i <= 4;
+      return `<div class="sbar${leakBand ? " band" : ""}"><b>${v.toFixed(0)}</b><i style="height:${h}%"></i><span>${BANDS[i]}</span></div>`;
+    })
+    .join("");
+  wrap.innerHTML = `<div class="wave-title">${esc(sensorName(id))} · sound spectrum (dBFS per octave)</div>
+    <div class="spectrum">${bars}</div>
+    <p class="muted small">Shaded: 500 Hz to 2 kHz, where leak hiss sits. Pumps, traffic and aircon are mostly below 250 Hz.</p>`;
+  container.appendChild(wrap);
+}
+
+async function loadLeaks() {
+  try {
+    state.leaks = await api("/api/leaks");
+  } catch {
+    return;
+  }
+  const l = state.leaks;
+  $("#k-active").textContent = String(l.active.length);
+  $("#k-flow").textContent = `${l.leak_flow_lpm.toFixed(1)}`;
+  $("#k-lost").textContent = `${Math.round(l.water_lost_l).toLocaleString()} L`;
+  $("#k-cost").textContent = `S$${l.cost_sgd.toFixed(2)}`;
+  if (!state.editing && state.network && state.leakCount !== l.active.length) {
+    state.leakCount = l.active.length;
+    draw();
+  }
+}
+
+async function repairLeak(id) {
+  try {
+    state.leaks = await api(`/api/leaks/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch {
+    /* already repaired */
+  }
+  state.leakCount = -1;
+  loadLeaks();
+}
+
+function conditions() {
+  const form = new FormData($("#conditions"));
+  return { material: form.get("material") || "copper", background: form.getAll("background") };
 }
 
 function appendWaveforms(container, outcome) {
@@ -341,11 +427,16 @@ function addLogRow(outcome) {
     const confidence = item.analysis ? percent(item.analysis.confidence) : "–";
     const sensors = item.analysis ? `${item.analysis.primary_sensor_id ?? "–"} / ${item.analysis.secondary_sensor_id ?? "–"}` : "–";
     const error = item.location_error_m == null ? "–" : `${item.location_error_m.toFixed(1)} m`;
+    const loud = item.analysis
+      ? item.analysis.loudness_alarm === (item.scenario.event_type === "leak")
+        ? `<span class="muted">${item.analysis.loudness_alarm ? "alarm" : "quiet"}</span>`
+        : `<span class="tag wrong">${item.analysis.loudness_alarm ? "false alarm" : "missed"}</span>`
+      : "–";
     const row = document.createElement("tr");
     row.innerHTML = `<td>${new Date(item.created_at).toLocaleTimeString()}</td>
       <td>${pretty(item.scenario.event_type)}${item.scenario.event_type === "sensor_fault" ? "" : ` · ${item.scenario.intensity.toFixed(2)}`}</td>
-      <td><span class="tag ${verdict.kind}${correct ? "" : " wrong"}" title="${correct ? "Matches the simulation" : "Does not match the simulation"}">${verdict.text}</span></td>
-      <td>${confidence}</td><td>${sensors}</td><td>${error}</td>`;
+      <td><span class="tag ${verdict.kind}${correct ? "" : " wrong"}" title="${correct ? "Matches the simulation" : "Does not match the simulation"}">${verdict.text}${item.work_order ? ` · ${item.work_order}` : ""}</span></td>
+      <td>${confidence}</td><td>${loud}</td><td>${sensors}</td><td>${error}</td>`;
     body.appendChild(row);
   }
 }
@@ -360,7 +451,8 @@ async function runEvent(request) {
   setButtonsDisabled(true);
   $("#config-error").hidden = true;
   try {
-    const outcome = await api("/api/simulations", { method: "POST", body: JSON.stringify(request) });
+    const outcome = await api("/api/simulations", { method: "POST", body: JSON.stringify({ ...conditions(), ...request }) });
+    loadLeaks();
     const analysis = outcome.analysis;
     state.activePipeIds = new Set([outcome.scenario.location.pipe_id]);
     if (!analysis) {
@@ -728,10 +820,34 @@ function setupEditor() {
   });
 }
 
+function runAtPipe(pipe, event) {
+  // Click a pipe to simulate an event exactly there, using the configured event type and intensity.
+  const a = state.sensors.get(pipe.start_sensor_id);
+  const b = state.sensors.get(pipe.end_sensor_id);
+  const p = svgPoint(event);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = Math.min(0.98, Math.max(0.02, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  const request = readConfiguredRequest();
+  request.pipe_id = pipe.pipe_id;
+  request.position_fraction = Math.round(t * 1000) / 1000;
+  if (request.faulty_sensor_id && ![pipe.start_sensor_id, pipe.end_sensor_id].includes(request.faulty_sensor_id)) {
+    delete request.faulty_sensor_id;
+  }
+  runEvent(request);
+}
+
 async function main() {
   setNetwork(await api("/api/network"));
   populateForm();
   $("#btn-random").addEventListener("click", () => runEvent({}));
+  $("#btn-repair-all").addEventListener("click", async () => {
+    state.leaks = await api("/api/leaks", { method: "DELETE" });
+    state.leakCount = -1;
+    loadLeaks();
+  });
+  loadLeaks();
+  setInterval(loadLeaks, 1000);
   $("#config-form").addEventListener("submit", (event) => {
     event.preventDefault();
     runEvent(readConfiguredRequest());

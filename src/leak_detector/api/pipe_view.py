@@ -7,3 +7,4 @@ class PipeView(BaseModel):
     start_sensor_id: str
     end_sensor_id: str
     length_m: float
+    covered: bool = True
