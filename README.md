@@ -27,7 +27,8 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
   `LEAK_DETECTOR_LAYOUT_PATH` (default `~/.config/leak_detector/layout.json`).
 - **AI analysis** (`src/leak_analysis`): waveform synthesis, a sound classifier
-  trained on synthetic clips, cross-correlation localisation, intensity and severity,
+  trained on synthetic clips (including pump, traffic and aircon noise, and pipes from
+  copper to uPVC), cross-correlation localisation, intensity and severity,
   and a summary written by Claude when `ANTHROPIC_API_KEY` is set (template otherwise).
 
 ## Run it

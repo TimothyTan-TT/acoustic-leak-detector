@@ -1,8 +1,11 @@
 """Builds a labelled dataset from simulated events."""
 
+from typing import Any
+
 import numpy as np
 
 from leak_analysis.diagnostics.sensor_fault_detector import SensorFaultDetector
+from leak_analysis.domain.building_noise import BuildingNoise
 from leak_analysis.domain.fault_kind import FaultKind
 from leak_analysis.domain.leak_kind import LeakKind
 from leak_analysis.domain.noise_source import NoiseSource
@@ -16,21 +19,23 @@ from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
 class TrainingDataGenerator:
     """Simulates random scenarios and turns them into training examples.
 
-    Pipe runs are 5 to 60 m long with 2 or 3 sensors, and about 15% of
-    events include one faulty sensor, which is dropped exactly as the
-    analyser drops it at run time.
+    Pipe runs are 5 to 60 m long with 2 or 3 sensors. Each event gets a
+    random pipe attenuation (covering copper through uPVC), about half get
+    random building noise (pump, traffic, aircon) at 0.3x to 2x its typical
+    level, and about 15% include one faulty sensor, which is dropped exactly
+    as the analyser drops it at run time.
     """
 
     FAULT_PROBABILITY = 0.15
+    BUILDING_NOISE_PROBABILITY = 0.5
+    ATTENUATION_RANGE_PER_M: tuple[float, float] = (0.02, 0.12)
 
     def __init__(
         self,
-        synthesizer: WaveformSynthesizer,
         feature_builder: EventFeatureBuilder,
         fault_detector: SensorFaultDetector,
         seed: int = 0,
     ) -> None:
-        self._synthesizer = synthesizer
         self._feature_builder = feature_builder
         self._fault_detector = fault_detector
         self._rng = np.random.default_rng(seed)
@@ -45,7 +50,11 @@ class TrainingDataGenerator:
             kind = kinds[i % len(kinds)]
             sensors = self._random_sensors()
             scenario = self._random_scenario(kind, sensors)
-            event = self._synthesizer.synthesize(scenario, sensors, f"train-{i}", "train")
+            synthesizer = WaveformSynthesizer(
+                seed=int(self._rng.integers(2**32)),
+                attenuation_per_m=float(self._rng.uniform(*self.ATTENUATION_RANGE_PER_M)),
+            )
+            event = synthesizer.synthesize(scenario, sensors, f"train-{i}", "train")
             faulty = {f.sensor_id for f in self._fault_detector.detect_all(event.readings)}
             healthy = [r for r in event.readings if r.sensor_id not in faulty]
             if not healthy:
@@ -73,6 +82,7 @@ class TrainingDataGenerator:
         if self._rng.random() < self.FAULT_PROBABILITY:
             faulty_id = sensors[int(self._rng.integers(len(sensors)))].sensor_id
             fault = list(FaultKind)[int(self._rng.integers(len(FaultKind)))]
+        building = self._random_building_noise()
         match kind:
             case LeakKind.SMALL_LEAK:
                 intensity = float(self._rng.uniform(0.02, 0.5))
@@ -81,7 +91,7 @@ class TrainingDataGenerator:
             case LeakKind.BACKGROUND_NOISE:
                 intensity = float(self._rng.uniform(0.05, 1.0))
             case LeakKind.NO_LEAK:
-                return ScenarioSpec(kind=kind, faulty_sensor_id=faulty_id, fault_kind=fault)
+                return ScenarioSpec(kind=kind, faulty_sensor_id=faulty_id, fault_kind=fault, **building)
         noise = (
             list(NoiseSource)[int(self._rng.integers(len(NoiseSource)))] if kind is LeakKind.BACKGROUND_NOISE else None
         )
@@ -92,4 +102,13 @@ class TrainingDataGenerator:
             noise_source=noise,
             faulty_sensor_id=faulty_id,
             fault_kind=fault,
+            **building,
         )
+
+    def _random_building_noise(self) -> dict[str, Any]:
+        if self._rng.random() >= self.BUILDING_NOISE_PROBABILITY:
+            return {}
+        chosen = tuple(source for source in BuildingNoise if self._rng.random() < 0.5)
+        if not chosen:
+            chosen = (list(BuildingNoise)[int(self._rng.integers(len(BuildingNoise)))],)
+        return {"building_noise": chosen, "building_noise_level": float(self._rng.uniform(0.3, 2.0))}

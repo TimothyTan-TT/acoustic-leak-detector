@@ -14,7 +14,6 @@ from leak_analysis.model.leak_classifier import LeakClassifier
 from leak_analysis.model.model_info import ModelInfo
 from leak_analysis.model.training_data_generator import TrainingDataGenerator
 from leak_analysis.model.training_report import TrainingReport
-from leak_analysis.simulation.waveform_synthesizer import WaveformSynthesizer
 
 
 class ModelTrainer:
@@ -30,7 +29,6 @@ class ModelTrainer:
     def train(self) -> tuple[LeakClassifier, TrainingReport]:
         """Return a trained classifier and its validation report."""
         generator = TrainingDataGenerator(
-            synthesizer=WaveformSynthesizer(seed=self._seed),
             feature_builder=EventFeatureBuilder(),
             fault_detector=SensorFaultDetector(),
             seed=self._seed,
