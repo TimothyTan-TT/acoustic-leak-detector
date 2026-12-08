@@ -40,3 +40,13 @@ def test_limit_and_pruning() -> None:
     assert {leak.location.pipe_id for leak in ledger.view().active} == {"P"}
     assert ledger.repair_all() > 0
     assert ledger.view().active == []
+
+
+def test_leak_counts_survive_repair_and_follow_layout() -> None:
+    ledger = LeakLedger(FakeClock())
+    for leak_id, pipe_id in (("a", "P"), ("b", "P"), ("c", "Q")):
+        ledger.add(leak_id, PipeLocation(pipe_id=pipe_id, offset_m=0.0), intensity=0.5, work_order=None)
+    ledger.repair_all()
+    assert ledger.view().leak_counts == {"P": 2, "Q": 1}
+    ledger.keep_pipes(["Q"])
+    assert ledger.view().leak_counts == {"Q": 1}

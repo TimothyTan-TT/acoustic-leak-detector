@@ -93,6 +93,17 @@ def test_active_leaks_and_repair(client: TestClient) -> None:
     assert client.delete("/api/leaks").json()["active"] == []
 
 
+def test_telemetry_and_leak_history(client: TestClient) -> None:
+    feed = client.get("/api/telemetry").json()
+    assert feed["readings"]
+    assert {"leak_band_db", "leak_probability", "battery_pct", "signal_dbm", "last_heard_s", "health"} <= set(
+        feed["readings"][0]
+    )
+    assert len(feed["flow"]) == 180
+    client.post("/api/simulations", json={"event_type": "leak", "pipe_id": "P-L1-W"})
+    assert client.get("/api/leaks").json()["leak_counts"] == {"P-L1-W": 1}
+
+
 def test_conditions_and_coverage(client: TestClient) -> None:
     body = {"event_type": "fan", "material": "upvc", "background": ["pump", "aircon"]}
     outcome = client.post("/api/simulations", json=body).json()

@@ -29,11 +29,50 @@
           <li><span class="dot fault"></span>Sensor fault</li>
           <li><span class="dot leak"></span>Active leak</li>
           <li><span class="dash"></span>Coverage gap</li>
+          <li><span class="water-swatch"></span>Water flow</li>
+          <li><label class="toggle"><input type="checkbox" id="heatmap-toggle"> Leak history heatmap</label></li>
         </ul>
       </div>
       <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
       <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a red leak dot to repair it. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
+
+    <div class="live-grid">
+      <div class="live-col">
+        <section class="card">
+          <div class="card-head">
+            <h2>Water flow: supply vs metered use</h2>
+            <ul class="legend">
+              <li><span class="swatch supply"></span>Supply inflow</li>
+              <li><span class="swatch metered"></span>Metered use (smart meters)</li>
+              <li><span class="swatch lost"></span>Gap: water not reaching any tap</li>
+            </ul>
+          </div>
+          <svg id="flow-chart" viewBox="0 0 560 220" role="img" aria-label="Supply and metered water flow over the last three building hours"></svg>
+          <p class="hint" id="flow-note"></p>
+        </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Live sensor feed</h2>
+          <span class="muted small"><span class="live-dot"></span>Simulated readings, updated every second</span>
+        </div>
+        <table class="log feed">
+          <thead><tr><th>Sensor</th><th>Location</th><th class="num">Leak band</th><th class="num">Baseline</th><th>Leak probability</th><th>Status</th></tr></thead>
+          <tbody id="feed-body"></tbody>
+        </table>
+        <p class="hint">Leak band is the 500 Hz to 2 kHz sound level. Leak probability rises as it climbs above the quiet baseline each sensor learned. It is a quick live screen; the AI verdict in Latest event is the full analysis.</p>
+      </section>
+      </div>
+
+      <section class="card">
+        <h2>Sensor health</h2>
+        <table class="log health">
+          <thead><tr><th>Sensor</th><th>Battery</th><th>Signal</th><th>Last heard</th><th>Health</th></tr></thead>
+          <tbody id="health-body"></tbody>
+        </table>
+      </section>
+    </div>
 
     <section class="card log-card">
       <h2>Event log</h2>

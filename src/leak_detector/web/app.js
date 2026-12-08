@@ -21,7 +21,13 @@ const state = {
   selected: null, // { kind: "sensor" | "pipe", id }
   pipeStart: null,
   drag: null,
+  water: [], // animated water lines: { el, flow, offset }
+  heatmap: false,
+  telemetry: null,
 };
+
+const IDLE_FLOW_LPM = 0.3; // normal consumption trickle so the pipes look alive
+const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -60,6 +66,114 @@ function setNetwork(network) {
   draw();
 }
 
+// Water flows from the supply (the PUMP sensor, else the lowest sensor) through a spanning tree
+// of the pipes. Each active leak draws its flow along every pipe from the supply to the leak.
+function supplySensorId() {
+  const sensors = state.network.sensors;
+  if (sensors.some((s) => s.sensor_id === "PUMP")) return "PUMP";
+  return sensors.reduce((low, s) => (s.y > low.y ? s : low), sensors[0])?.sensor_id;
+}
+
+function computeFlows() {
+  const flows = new Map(); // pipe_id -> { from, to, flow }
+  const source = supplySensorId();
+  if (!source) return flows;
+  const parentPipe = new Map([[source, null]]);
+  const queue = [source];
+  while (queue.length) {
+    const here = queue.shift();
+    for (const pipe of state.network.pipes) {
+      const there =
+        pipe.start_sensor_id === here ? pipe.end_sensor_id : pipe.end_sensor_id === here ? pipe.start_sensor_id : null;
+      if (there === null || parentPipe.has(there)) continue;
+      parentPipe.set(there, pipe.pipe_id);
+      flows.set(pipe.pipe_id, { from: here, to: there, flow: 0 });
+      queue.push(there);
+    }
+  }
+  for (const pipe of state.network.pipes) {
+    if (!flows.has(pipe.pipe_id)) {
+      flows.set(pipe.pipe_id, { from: pipe.start_sensor_id, to: pipe.end_sensor_id, flow: 0 }); // loop-closing pipe
+    }
+  }
+  for (const leak of state.leaks?.active ?? []) {
+    const pipeFlow = flows.get(leak.location.pipe_id);
+    if (!pipeFlow) continue;
+    pipeFlow.flow += leak.flow_lpm;
+    let sensor = pipeFlow.from;
+    while (parentPipe.get(sensor)) {
+      const upstream = flows.get(parentPipe.get(sensor));
+      upstream.flow += leak.flow_lpm;
+      sensor = upstream.from;
+    }
+  }
+  return flows;
+}
+
+function drawWater(layer, labelLayer) {
+  state.water = [];
+  if (state.editing) return;
+  const flows = computeFlows();
+  const source = supplySensorId();
+  for (const pipe of state.network.pipes) {
+    const f = flows.get(pipe.pipe_id);
+    const a = state.sensors.get(f.from);
+    // When the only water through a pipe feeds leaks on that pipe, it stops at the farthest leak.
+    let b = state.sensors.get(f.to);
+    const leaksHere = (state.leaks?.active ?? []).filter((l) => l.location.pipe_id === pipe.pipe_id);
+    const ownFlow = leaksHere.reduce((sum, l) => sum + l.flow_lpm, 0);
+    if (leaksHere.length && Math.abs(f.flow - ownFlow) < 1e-6) {
+      const fromStart = f.from === pipe.start_sensor_id;
+      const far = leaksHere.reduce((best, l) =>
+        (fromStart ? l.location.offset_m > best.location.offset_m : l.location.offset_m < best.location.offset_m) ? l : best,
+      );
+      b = pointOn(far.location) ?? b;
+    }
+    const flow = f.flow + IDLE_FLOW_LPM;
+    const el = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `wat${f.flow > 0 ? " leaking" : " idle"}` }, layer);
+    state.water.push({ el, flow, offset: 0 });
+    if (f.flow > 0 && f.from === source) {
+      const mx = (a.x + state.sensors.get(f.to).x) / 2;
+      const my = (a.y + state.sensors.get(f.to).y) / 2;
+      svg("text", { x: mx + 10, y: my, class: "flow-label" }, labelLayer).textContent = `${f.flow.toFixed(1)} L/min`;
+    }
+  }
+}
+
+function heatColour(share) {
+  // yellow (few leaks) to red (the most leaks on any pipe)
+  const g = Math.round(179 - 98 * share);
+  const b = Math.round(65 + 8 * share);
+  return `rgb(${Math.round(227 + 21 * share)}, ${g}, ${b})`;
+}
+
+function drawHeatmap(layer, labelLayer) {
+  if (!state.heatmap || state.editing) return;
+  const counts = state.leaks?.leak_counts ?? {};
+  const most = Math.max(0, ...Object.values(counts));
+  for (const pipe of state.network.pipes) {
+    const count = counts[pipe.pipe_id] ?? 0;
+    if (!count) continue;
+    const a = state.sensors.get(pipe.start_sensor_id);
+    const b = state.sensors.get(pipe.end_sensor_id);
+    const share = Math.min(count / Math.max(most, 3), 1); // one leak reads yellow, repeat offenders red
+    svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "heat", stroke: heatColour(share) }, layer);
+    svg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 9, "text-anchor": "middle", class: "heat-label" }, labelLayer)
+      .textContent = `${count}×`;
+  }
+}
+
+let lastFrame = null;
+function animateWater(now) {
+  const dt = lastFrame === null ? 0 : Math.min(now - lastFrame, 100);
+  lastFrame = now;
+  for (const w of state.water) {
+    w.offset -= (8 + Math.min(w.flow, 20) * 3) * (dt / 1000);
+    w.el.style.strokeDashoffset = w.offset.toFixed(1);
+  }
+  requestAnimationFrame(animateWater);
+}
+
 function pointOn(location) {
   const pipe = state.pipes.get(location.pipe_id);
   if (!pipe) return null;
@@ -92,6 +206,7 @@ function draw() {
   root.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
   root.classList.toggle("editing", state.editing);
   const pipesLayer = svg("g", {}, root);
+  const waterLayer = svg("g", { "pointer-events": "none" }, root);
   const labelLayer = svg("g", {}, root);
   const markerLayer = svg("g", {}, root);
   const bulbLayer = svg("g", {}, root);
@@ -123,6 +238,9 @@ function draw() {
       else runAtPipe(pipe, event);
     });
   }
+
+  drawHeatmap(waterLayer, labelLayer);
+  drawWater(waterLayer, labelLayer);
 
   if (state.leaks && !state.editing) {
     for (const leak of state.leaks.active) {
@@ -337,8 +455,9 @@ async function loadLeaks() {
   $("#k-flow").textContent = `${l.leak_flow_lpm.toFixed(1)}`;
   $("#k-lost").textContent = `${Math.round(l.water_lost_l).toLocaleString()} L`;
   $("#k-cost").textContent = `S$${l.cost_sgd.toFixed(2)}`;
-  if (!state.editing && state.network && state.leakCount !== l.active.length) {
-    state.leakCount = l.active.length;
+  const signature = `${l.active.length}|${JSON.stringify(l.leak_counts ?? {})}`;
+  if (!state.editing && state.network && state.leakCount !== signature) {
+    state.leakCount = signature;
     draw();
   }
 }
@@ -854,6 +973,13 @@ async function main() {
   });
   loadLeaks();
   setInterval(loadLeaks, 1000);
+  $("#heatmap-toggle").addEventListener("change", (event) => {
+    state.heatmap = event.target.checked;
+    draw();
+  });
+  loadTelemetry();
+  setInterval(loadTelemetry, 1000);
+  if (!REDUCED_MOTION) requestAnimationFrame(animateWater);
   $("#config-form").addEventListener("submit", (event) => {
     event.preventDefault();
     runEvent(readConfiguredRequest());
@@ -865,3 +991,109 @@ async function main() {
 }
 
 main().catch((error) => alertInPanel(`Dashboard failed to load: ${error.message}`));
+
+// ---- Live feed: supply vs metered flow chart, sensor readings, sensor health ----
+
+async function loadTelemetry() {
+  try {
+    state.telemetry = await api("/api/telemetry");
+  } catch {
+    return;
+  }
+  renderFlowChart(state.telemetry);
+  renderFeed(state.telemetry.readings);
+  renderHealth(state.telemetry.readings);
+}
+
+function renderFlowChart(telemetry) {
+  const root = $("#flow-chart");
+  const samples = telemetry.flow;
+  if (!samples.length) return;
+  root.replaceChildren();
+  const W = 560, H = 220, left = 34, right = 8, top = 10, bottom = 26;
+  const top_ = Math.max(40, Math.ceil(Math.max(...samples.map((s) => s.supply_lpm)) / 10) * 10);
+  const x = (i) => left + (i / Math.max(samples.length - 1, 1)) * (W - left - right);
+  const y = (v) => top + (1 - v / top_) * (H - top - bottom);
+  for (let v = 0; v <= top_; v += top_ > 60 ? 20 : 10) {
+    svg("line", { x1: left, x2: W - right, y1: y(v), y2: y(v), class: "chart-grid" }, root);
+    svg("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end", class: "chart-axis" }, root).textContent = v;
+  }
+  svg("text", { x: left + 4, y: top + 10, class: "chart-axis" }, root).textContent = "L/min";
+  const last = samples[samples.length - 1].minute;
+  for (let i = 0; i < samples.length; i++) {
+    const ago = last - samples[i].minute;
+    if (ago % 30 === 0) {
+      svg("text", { x: x(i), y: H - 8, "text-anchor": "middle", class: "chart-axis" }, root).textContent =
+        ago === 0 ? "now" : `-${ago / 60 >= 1 && ago % 60 === 0 ? `${ago / 60} h` : `${ago} min`}`;
+    }
+  }
+  const upper = samples.map((s, i) => `${x(i).toFixed(1)},${y(s.supply_lpm).toFixed(1)}`);
+  const lower = samples.map((s, i) => `${x(i).toFixed(1)},${y(s.metered_lpm).toFixed(1)}`).reverse();
+  svg("polygon", { points: [...upper, ...lower].join(" "), class: "chart-gap" }, root);
+  svg("polyline", { points: lower.slice().reverse().join(" "), class: "chart-metered" }, root);
+  svg("polyline", { points: upper.join(" "), class: "chart-supply" }, root);
+  const now = samples[samples.length - 1];
+  const gap = now.supply_lpm - now.metered_lpm;
+  $("#flow-note").textContent =
+    `Last three building hours (1 s = ${telemetry.demo_minutes_per_second} building minute). Now: ${now.supply_lpm.toFixed(1)} L/min in, ` +
+    `${now.metered_lpm.toFixed(1)} L/min metered` +
+    (gap > 0.05 ? `, ${gap.toFixed(1)} L/min unaccounted for.` : ", balanced.");
+}
+
+function feedState(r) {
+  if (r.status === "offline") return ["Offline", "state-offline"];
+  if (r.status === "fault") return ["Fault", "state-fault"];
+  if (r.leak_probability >= 0.5) return ["Leak suspected", "state-leak"];
+  return ["Listening", "state-listening"];
+}
+
+function bar(value, warnAt, badAt, invert = false) {
+  const pct = Math.round(Math.min(Math.max(value, 0), 1) * 100);
+  const level = invert ? (value <= badAt ? "bad" : value <= warnAt ? "warn" : "") : value >= badAt ? "bad" : value >= warnAt ? "warn" : "";
+  return `<div class="bar ${level}" title="${pct}%"><span style="width:${Math.max(pct, 2)}%"></span></div>`;
+}
+
+function renderFeed(readings) {
+  $("#feed-body").innerHTML = readings
+    .map((r) => {
+      const [text, cls] = feedState(r);
+      const level = r.leak_band_db === null ? "—" : `${r.leak_band_db.toFixed(0)} dB`;
+      const prob = r.leak_probability === null ? '<span class="muted">—</span>' : bar(r.leak_probability, 0.3, 0.5);
+      return `<tr><td><strong>${esc(r.sensor_id)}</strong></td><td>${esc(r.label)}</td><td class="num">${level}</td>` +
+        `<td class="num muted">${r.baseline_db.toFixed(0)} dB</td><td>${prob}</td><td class="${cls}">${text}</td></tr>`;
+    })
+    .join("");
+}
+
+function signalBars(dbm) {
+  const bars = dbm > -60 ? 4 : dbm > -70 ? 3 : dbm > -80 ? 2 : dbm > -90 ? 1 : 0;
+  return `<span class="signal">${[4, 7, 10, 12].map((h, i) => `<i class="${i < bars ? "on" : ""}" style="height:${h}px"></i>`).join("")}</span>`;
+}
+
+function heardText(seconds) {
+  if (seconds < 2) return "just now";
+  if (seconds < 60) return `${Math.round(seconds)} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
+}
+
+const HEALTH_CLASS = {
+  good: "state-listening",
+  "low battery": "state-warn",
+  "weak signal": "state-warn",
+  offline: "state-offline",
+  fault: "state-fault",
+};
+
+function renderHealth(readings) {
+  $("#health-body").innerHTML = readings
+    .map(
+      (r) =>
+        `<tr><td><strong>${esc(r.sensor_id)}</strong></td>` +
+        `<td>${bar(r.battery_pct / 100, 0.4, 0.2, true)}<span class="muted small">${Math.round(r.battery_pct)}%</span></td>` +
+        `<td title="${Math.round(r.signal_dbm)} dBm">${signalBars(r.signal_dbm)}</td>` +
+        `<td>${heardText(r.last_heard_s)}</td>` +
+        `<td class="${HEALTH_CLASS[r.health] ?? ""}">${esc(r.health[0].toUpperCase() + r.health.slice(1))}</td></tr>`,
+    )
+    .join("");
+}

@@ -11,6 +11,7 @@ from leak_detector.building.layout_store import LayoutStore
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.service.monitoring_service import MonitoringService
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
+from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
 
 
 class AppBuilder:
@@ -28,6 +29,11 @@ class AppBuilder:
         planner = ScenarioPlanner(random.Random(self._seed))
         gateway = LeakAnalysisGateway.create_default(seed=self._seed)
         service = MonitoringService(
-            PipeNetwork.from_layout(layout), planner, gateway, store=store, layout_name=layout.name
+            PipeNetwork.from_layout(layout),
+            planner,
+            gateway,
+            store=store,
+            layout_name=layout.name,
+            telemetry=TelemetrySimulator(random.Random(self._seed)),
         )
         return AppFactory(service).create()

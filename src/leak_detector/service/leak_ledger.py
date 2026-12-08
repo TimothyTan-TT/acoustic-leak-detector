@@ -21,6 +21,7 @@ class LeakLedger:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._active: dict[str, ActiveLeak] = {}
         self._lost_by_repaired_l = 0.0
+        self._leak_counts: dict[str, int] = {}
 
     @staticmethod
     def flow_for(intensity: float) -> float:
@@ -30,6 +31,7 @@ class LeakLedger:
     def add(self, leak_id: str, location: PipeLocation, intensity: float, work_order: str | None) -> None:
         if len(self._active) >= self.MAX_ACTIVE:
             self.repair(next(iter(self._active)))
+        self._leak_counts[location.pipe_id] = self._leak_counts.get(location.pipe_id, 0) + 1
         self._active[leak_id] = ActiveLeak(
             leak_id=leak_id,
             location=location,
@@ -54,6 +56,7 @@ class LeakLedger:
     def keep_pipes(self, pipe_ids: Iterable[str]) -> None:
         """Forget leaks on pipes that were removed from the building (their losses still count)."""
         keep = set(pipe_ids)
+        self._leak_counts = {pipe_id: n for pipe_id, n in self._leak_counts.items() if pipe_id in keep}
         for leak_id, leak in list(self._active.items()):
             if leak.location.pipe_id not in keep:
                 self.repair(leak_id)
@@ -71,6 +74,7 @@ class LeakLedger:
             cost_sgd=round(lost / 1000 * self.PRICE_SGD_PER_M3, 2),
             demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND,
             price_sgd_per_m3=self.PRICE_SGD_PER_M3,
+            leak_counts=dict(self._leak_counts),
         )
 
     def _lost(self, leak: ActiveLeak, now: datetime) -> float:

@@ -14,3 +14,5 @@ class LeakLedgerView(BaseModel):
     cost_sgd: float
     demo_minutes_per_second: float
     price_sgd_per_m3: float
+    leak_counts: dict[str, int] = {}
+    """How many simulated leaks each pipe has had (repaired ones included), for the history heatmap."""

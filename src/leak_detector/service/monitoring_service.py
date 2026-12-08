@@ -1,3 +1,4 @@
+import random
 import threading
 import uuid
 from collections import OrderedDict
@@ -19,6 +20,8 @@ from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_plan import ScenarioPlan
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
+from leak_detector.telemetry.telemetry_simulator import TelemetrySimulator
+from leak_detector.telemetry.telemetry_view import TelemetryView
 
 
 class MonitoringService:
@@ -35,6 +38,7 @@ class MonitoringService:
         store: LayoutStore | None = None,
         layout_name: str = "Demo building",
         ledger: LeakLedger | None = None,
+        telemetry: TelemetrySimulator | None = None,
     ) -> None:
         self._network = network
         self._layout_name = layout_name
@@ -42,6 +46,7 @@ class MonitoringService:
         self._gateway = gateway
         self._store = store or LayoutStore(None)
         self._ledger = ledger or LeakLedger()
+        self._telemetry = telemetry or TelemetrySimulator(random.Random())
         self._work_orders = 0
         self._history: OrderedDict[str, SimulationOutcome] = OrderedDict()
         self._summaries: dict[str, EventSummary] = {}
@@ -84,6 +89,11 @@ class MonitoringService:
     def leaks(self) -> LeakLedgerView:
         with self._lock:
             return self._ledger.view()
+
+    def telemetry(self) -> TelemetryView:
+        """Simulated live feed: sensor readings and health, and supply vs metered flow."""
+        with self._lock:
+            return self._telemetry.snapshot(self._network, self._ledger.view().active)
 
     def repair_leak(self, leak_id: str) -> bool:
         with self._lock:

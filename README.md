@@ -16,6 +16,12 @@ hardware: a simulator plays the part of clamp-on pipe sensors in a small buildin
   AI with a simple loudness alarm, view octave-band spectra, and watch active leaks lose
   water (litres and cost at an assumed S$1.50/m³) until you repair them. Pipes without
   two working sensors show as coverage gaps.
+- **Live view**: animated water flows along the pipes from the pump, faster and brighter
+  on the path feeding each active leak. A leak history heatmap shades pipes by how many
+  leaks they have had. A simulated live feed (`/api/telemetry`) streams every second:
+  supply vs metered flow over the last three building hours (the gap is water lost),
+  per-sensor leak-band level and leak probability, and sensor health (battery, signal,
+  last heard, faults). The feed is made up by `TelemetrySimulator`; there is no hardware.
 - **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
   rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
   height, branch lengths), or copy/paste the layout as JSON. Saved layouts persist to
@@ -117,7 +123,8 @@ also publish the image to GitHub Container Registry.
 | POST | `/api/events/{id}/summary` | AI summary for an event |
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type and validation accuracy |
-| GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks and water lost; repair one or all |
+| GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
+| GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
 | POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
 
