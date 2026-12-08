@@ -142,6 +142,7 @@
           <button type="button" id="btn-add-floor" class="small">+ Floor on top</button>
           <button type="button" id="btn-remove-floor" class="small">− Top floor</button>
           <label class="chk"><input type="checkbox" id="auto-join" checked> Pipe new sensors to the nearest one</label>
+          <label class="chk" title="Sensors line up with other sensors' rows and columns, else a 10 px grid; taps move in 5% steps. Hold Alt while dragging to place freely."><input type="checkbox" id="snap" checked> Snap (hold Alt to place freely)</label>
         </div>
         <div id="editor-selection" class="form"></div>
         <div class="form">
@@ -157,10 +158,11 @@
             <button type="button" id="btn-copy-floor">Stack copies on top</button>
             <p class="hint">Copies the floor's sensors, pipes and taps above the top floor, and joins each riser to the floor below.</p>
             <div class="grid2">
-              <label>New riser at x<input type="number" id="riser-x" min="40" max="3800" step="10"></label>
+              <label>Gap from the last wing<input type="number" id="riser-gap" min="40" max="1000" step="10" value="100"></label>
               <label class="chk"><input type="checkbox" id="riser-branches" checked> With west and east branches</label>
             </div>
             <button type="button" id="btn-add-riser">Add a riser through every floor</button>
+            <p class="hint" id="riser-where"></p>
             <div class="grid2">
               <label>Taps per branch<input type="number" id="fill-tap-count" min="1" max="12" value="2"></label>
               <button type="button" id="btn-fill-taps">Add taps to branches without any</button>
