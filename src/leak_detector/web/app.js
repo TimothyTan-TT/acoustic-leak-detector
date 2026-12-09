@@ -82,6 +82,23 @@ function svg(tag, attrs = {}, parent = null) {
   return el;
 }
 
+/**
+ * Make a map item reachable with Tab and usable with Enter or Space, and name it for screen readers.
+ * `key` identifies the item across redraws so keyboard focus can be put back on it.
+ */
+function focusable(el, key, label, activate) {
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-label", label);
+  el.dataset.key = key;
+  el.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    activate(event);
+  });
+}
+
 /** Store a fresh network snapshot from the API and index its sensors and pipes by id. */
 function setNetwork(network) {
   state.network = network;
@@ -319,12 +336,17 @@ function drawTaps(layer) {
     svg("text", { x: cx, y: cy + 15, "text-anchor": "middle", class: "tap-name" }, layer).textContent = tapShortName(tap);
     tap.title = svg("title", {}, tap.el);
     tap.title.textContent = tapTitle(tap);
-    tap.el.addEventListener("click", (event) => {
-      event.stopPropagation();
+    const activate = (event) => {
       if (state.editing) onEditTapClick(tap);
       else if (event.shiftKey) toggleTap(tap);
       else runAtTap(tap);
+    };
+    tap.el.addEventListener("click", (event) => {
+      event.stopPropagation();
+      activate(event);
     });
+    const hint = state.editing ? "Enter to select" : "Enter to simulate a leak here, Shift+Enter to turn it on or off";
+    focusable(tap.el, `tap:${tap.tap_id}`, `Tap ${tapTitle(tap)}. ${hint}.`, activate);
     tap.el.addEventListener("contextmenu", (event) => {
       if (state.editing) return;
       event.preventDefault();
@@ -521,6 +543,7 @@ function bulbClass(sensor) {
 /** Redraw the whole map: floors, pipes, water, heatmap, taps, sensors, pumps and event markers. */
 function draw() {
   const root = $("#network");
+  const focusedKey = root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
   root.replaceChildren();
   const maxX = Math.max(980, ...state.network.sensors.map((s) => s.x + 120));
   const maxY = Math.max(600, ...state.network.sensors.map((s) => s.y + 80));
@@ -562,11 +585,22 @@ function draw() {
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
     svg("title", {}, hit).textContent =
       `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). Click to simulate an event here.`;
-    hit.addEventListener("click", (event) => {
-      event.stopPropagation();
+    const activatePipe = (event) => {
       if (state.editing) onEditPipeClick(pipe, event);
       else runAtPipe(pipe, event);
+    };
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      activatePipe(event);
     });
+    const middle = { x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) };
+    focusable(
+      hit,
+      `pipe:${pipe.pipe_id}`,
+      `Pipe ${pipe.label}, ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"}${pipe.covered === false ? ", coverage gap" : ""}. ` +
+        (state.editing ? "Enter to select." : "Enter to simulate an event at its middle."),
+      (event) => activatePipe({ point: middle, shiftKey: event.shiftKey, altKey: event.altKey }),
+    );
   }
 
   drawHeatmap(waterLayer, labelLayer);
@@ -620,6 +654,9 @@ function draw() {
         event.stopPropagation();
         repairLeak(leak.leak_id);
       });
+      focusable(g, `leak:${leak.leak_id}`, `${svgTitle(g)} Enter to repair.`.replace(" Click to repair.", ""), () =>
+        repairLeak(leak.leak_id),
+      );
     }
   }
   for (const sensor of state.network.sensors) {
@@ -637,17 +674,54 @@ function draw() {
         ? `${sensor.label} (${sensor.sensor_id}) · flat battery: it hears and sends nothing. Replace the battery on the Sensors tab.`
         : `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
     if (pump) svg("text", { x: sensor.x, y: sensor.y + 4, "text-anchor": "middle", class: "pump-mark" }, bulbLayer).textContent = failed ? "✕" : "P";
-    bulb.addEventListener("click", (event) => {
-      event.stopPropagation();
+    const activateSensor = () => {
       if (state.editing) onEditSensorClick(sensor);
       else if (failed) repairPump(sensor);
       else if (pump && pumpSet(sensor.sensor_id).size > 1) swapDuty(sensor);
       else cycleSensor(sensor);
+    };
+    bulb.addEventListener("click", (event) => {
+      event.stopPropagation();
+      activateSensor();
     });
+    const sensorHint = state.editing ? " Enter to select; arrow keys move it (Shift for small steps)." : "";
+    focusable(
+      bulb,
+      `sensor:${sensor.sensor_id}`,
+      `${pump ? "Pump" : "Sensor"} ${svgTitle(bulb).replaceAll("Click to", "Enter to")}${sensorHint}`,
+      activateSensor,
+    );
+    bulb.addEventListener("keydown", (event) => moveWithKeys(event, sensor));
     bulb.addEventListener("pointerdown", (event) => startDrag(event, sensor));
     svg("text", { x: sensor.x, y: sensor.y - 18, "text-anchor": "middle", class: "sensor-label" }, bulbLayer).textContent =
       sensor.sensor_id;
   }
+  if (focusedKey) [...root.querySelectorAll("[data-key]")].find((el) => el.dataset.key === focusedKey)?.focus();
+}
+
+/** Text of an SVG element's tooltip (its <title> child), for reuse as its accessible name. */
+function svgTitle(el) {
+  return el.querySelector("title")?.textContent ?? "";
+}
+
+/** In the editor's move tool, arrow keys nudge a sensor 10 px (1 px with Shift); taps on its pipes stay put. */
+function moveWithKeys(event, sensor) {
+  const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (!state.editing || state.tool !== "move" || !steps[event.key]) return;
+  event.preventDefault();
+  const spec = state.draft.sensors.find((s) => s.sensor_id === sensor.sensor_id);
+  const size = event.shiftKey ? 1 : 10;
+  const box = $("#network").viewBox.baseVal;
+  const to = {
+    x: Math.min(Math.max(spec.x + steps[event.key][0] * size, 20), box.width - 20),
+    y: Math.min(Math.max(spec.y + steps[event.key][1] * size, 30), box.height - 20),
+  };
+  if (state.draft.sensors.some((s) => s !== spec && Math.hypot(s.x - to.x, s.y - to.y) < MIN_SENSOR_GAP)) return;
+  const pinned = pinnedTaps(spec.sensor_id);
+  Object.assign(spec, to);
+  keepTapsInPlace(pinned);
+  state.selected = { kind: "sensor", id: spec.sensor_id };
+  showDraft();
 }
 
 /**
@@ -1537,6 +1611,7 @@ function nextId(prefix, taken) {
 
 /** Drawing coordinates of a mouse event. */
 function svgPoint(event) {
+  if (event.point) return event.point; // keyboard activation: the middle of the focused pipe
   const root = $("#network");
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(root.getScreenCTM().inverse());
   const box = root.viewBox.baseVal;

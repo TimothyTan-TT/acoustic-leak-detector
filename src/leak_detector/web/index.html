@@ -96,7 +96,8 @@
           </div>
         </div>
       </details>
-      <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
+      <p id="map-keys" class="sr-only">Press Tab to move between pipes, taps, active leaks, sensors and pumps on the map. Press Enter or Space to act on one, as a click would.</p>
+      <svg id="network" viewBox="0 0 980 600" role="group" aria-label="Building pipe network with sensors" aria-describedby="map-keys"></svg>
       <div class="click-help" id="click-help">
         <span class="click-help-title">What you can click</span>
         <ul>
@@ -105,6 +106,7 @@
           <li><b><span class="dot leak"></span> Leak dot</b> repair it</li>
           <li><b>Sensor</b> take it offline, bring it back, or clear a fault</li>
           <li><b>Pump</b> swap duty and standby · click a failed one (✕) to repair</li>
+          <li><b>Keyboard</b> <kbd>Tab</kbd> to any of these, <kbd>Enter</kbd> acts like a click (<kbd>Shift</kbd>+<kbd>Enter</kbd> on a tap)</li>
         </ul>
       </div>
     </section>
