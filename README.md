@@ -227,7 +227,8 @@ src/
                             maintenance history per pipe, demo seeding
     building/               demo building generator and layout persistence
     api/                    routers, response views and HTTP error translation
-    web/                    index.html, app.js, recordings.js, guide.js, styles.css
+    web/                    index.html, app.js, recordings.js, guide.js, sound_player.js,
+                            styles.css
   leak_analysis/            AI engine, usable on its own (see its CLI, leak-analysis-train)
     simulation/             WaveformSynthesizer, BuildingNoiseMixer
     features/               SignalFeatureExtractor, MelFilterbank, EventFeatureBuilder

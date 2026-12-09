@@ -2,6 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from leak_detector.records.latest_date import LatestDate
 from leak_detector.records.pipe_condition import PipeCondition
 
 
@@ -22,6 +23,6 @@ class PipeAssetDetails(BaseModel):
     @classmethod
     def _not_in_future(cls, value: date | None) -> date | None:
         """A pipe cannot have been installed after today."""
-        if value is not None and value > date.today():
+        if value is not None and value > LatestDate.today_anywhere():
             raise ValueError("installed_on cannot be in the future")
         return value

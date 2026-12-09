@@ -2,6 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from leak_detector.records.latest_date import LatestDate
 from leak_detector.records.maintenance_kind import MaintenanceKind
 from leak_detector.records.pipe_condition import PipeCondition
 
@@ -23,7 +24,7 @@ class NewMaintenanceEntry(BaseModel):
     @classmethod
     def _not_in_future(cls, value: date) -> date:
         """Work can only be logged once it has been done."""
-        if value > date.today():
+        if value > LatestDate.today_anywhere():
             raise ValueError("performed_on cannot be in the future")
         return value
 

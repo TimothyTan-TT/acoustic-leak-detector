@@ -8,6 +8,7 @@ from leak_detector.api.app_factory import AppFactory
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.records.demo_record_seeder import DemoRecordSeeder
 from leak_detector.records.entry_source import EntrySource
+from leak_detector.records.latest_date import LatestDate
 from leak_detector.records.maintenance_kind import MaintenanceKind
 from leak_detector.records.new_maintenance_entry import NewMaintenanceEntry
 from leak_detector.records.pipe_asset_details import PipeAssetDetails
@@ -212,7 +213,7 @@ def test_unknown_pipe_is_404(client: TestClient, method: str, path: str, payload
 @pytest.mark.parametrize(
     "payload",
     [
-        {"performed_on": (date.today() + timedelta(days=1)).isoformat(), "kind": "repair", "description": "x"},
+        {"performed_on": (date.today() + timedelta(days=2)).isoformat(), "kind": "repair", "description": "x"},
         {"performed_on": "2026-01-01", "kind": "repair", "description": "   "},
         {"performed_on": "2026-01-01", "kind": "polishing", "description": "x"},
         {"performed_on": "2026-01-01", "kind": "repair", "description": "x", "cost_sgd": -5},
@@ -223,7 +224,15 @@ def test_bad_maintenance_entry_is_422(client: TestClient, payload: object) -> No
 
 
 def test_bad_details_are_422(client: TestClient) -> None:
-    future = (date.today() + timedelta(days=1)).isoformat()
+    future = (date.today() + timedelta(days=2)).isoformat()
     assert client.put("/api/pipes/P-L1-W/record", json={"installed_on": future}).status_code == 422
     assert client.put("/api/pipes/P-L1-W/record", json={"diameter_mm": 0}).status_code == 422
     assert client.put("/api/pipes/P-L1-W/record", json={"colour": "red"}).status_code == 422
+
+
+def test_today_in_a_time_zone_ahead_of_the_server_is_accepted(client: TestClient) -> None:
+    # A viewer in UTC+14 can be a day ahead of a server on UTC: their today is still not "the future".
+    ahead = LatestDate.today_anywhere().isoformat()
+    payload = {"performed_on": ahead, "kind": "inspection", "description": "Checked"}
+    assert client.post("/api/pipes/P-L1-W/maintenance", json=payload).status_code == 201
+    assert client.put("/api/pipes/P-L1-W/record", json={"installed_on": ahead}).status_code == 200
