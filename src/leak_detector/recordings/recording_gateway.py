@@ -68,6 +68,7 @@ class RecordingGateway:
             duration_s=round(clip.duration_s, 2),
             original_sample_rate_hz=clip.original_sample_rate_hz,
             original_channels=clip.original_channels,
+            warnings=list(clip.warnings),
             analysis=self._view(result, clip, sensor_id),
         )
 
@@ -81,8 +82,14 @@ class RecordingGateway:
         return EventSummary(event_id=event_id, summary=summarised.summary, source=str(summarised.summary_source))
 
     def save(self, data: bytes, label: RecordingLabel) -> LabelledRecording:
-        """Store a labelled recording for the next retraining run."""
+        """Store a labelled recording for the next retraining run.
+
+        Raises ``ValueError`` if every second of it looks like a sensor fault (silent or clipped): training
+        skips those slices, so such a file would be stored but teach the AI nothing.
+        """
         clip = self._loader.load(data)
+        if self._analyzer.analyze_recording(clip).label is None:
+            raise ValueError("every part of this recording is silent or clipped, so it cannot teach the AI anything")
         return self._store.save(
             clip,
             label.label,

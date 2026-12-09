@@ -107,6 +107,7 @@ function renderResult(body, name) {
       <dt>Loudness</dt><dd>${a.loudest_level_dbfs.toFixed(0)} dBFS</dd>
       <dt>Faults</dt><dd>${faults}</dd>
     </dl>
+    ${(body.warnings ?? []).map((w) => `<div class="banner fault">${esc(w)}</div>`).join("")}
     ${a.label == null ? "" : `<div class="probs">${probs}</div>`}
     <div class="summary" id="rec-summary"><span class="muted">Writing AI summary…</span></div>`;
   const id = Object.keys(a.spectra)[0];
@@ -271,6 +272,7 @@ function renderStatus(status) {
     clearInterval(polling);
     polling = null;
     loadLibrary();
+    if (status.state === "succeeded") document.dispatchEvent(new Event("model-retrained"));
   }
 }
 
