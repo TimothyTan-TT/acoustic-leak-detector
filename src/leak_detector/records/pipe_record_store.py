@@ -19,6 +19,7 @@ class PipeRecordStore:
     """
 
     SCHEMA_VERSION = 1
+    _MAX_ROW_ID = 2**63 - 1
     _DETAIL_COLUMNS = (
         "installed_on",
         "diameter_mm",
@@ -131,6 +132,8 @@ class PipeRecordStore:
 
     def delete_entry(self, pipe_id: str, entry_id: int) -> bool:
         """Delete one of the pipe's entries; False if it has no such entry."""
+        if not 0 < entry_id <= self._MAX_ROW_ID:
+            return False  # SQLite row ids are positive 64-bit integers; a larger number can't even be looked up
         with self._lock, self._db:
             cursor = self._db.execute(
                 "DELETE FROM maintenance_entries WHERE pipe_id = ? AND entry_id = ?", (pipe_id, entry_id)

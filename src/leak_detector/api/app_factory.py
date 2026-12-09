@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -8,6 +9,8 @@ from leak_detector import __version__
 from leak_detector.api.api_router_factory import ApiRouterFactory
 from leak_detector.api.pipe_record_router_factory import PipeRecordRouterFactory
 from leak_detector.api.recording_router_factory import RecordingRouterFactory
+from leak_detector.api.request_size_limit import RequestSizeLimit
+from leak_detector.api.validation_error_handler import ValidationErrorHandler
 from leak_detector.recordings.recording_gateway import RecordingGateway
 from leak_detector.records.pipe_record_service import PipeRecordService
 from leak_detector.service.monitoring_service import MonitoringService
@@ -21,6 +24,8 @@ class AppFactory:
     """
 
     WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+    MAX_JSON_BYTES = 2 * 1024 * 1024
+    """Largest request body outside recording uploads (which allow 20 MB); the largest building is ~300 kB."""
 
     def __init__(
         self,
@@ -35,6 +40,8 @@ class AppFactory:
     def create(self) -> FastAPI:
         """Assemble the FastAPI app: API routers, static files, the dashboard page and /health."""
         app = FastAPI(title="Acoustic Leak Detector demo", version=__version__)
+        app.add_middleware(RequestSizeLimit, max_bytes=self.MAX_JSON_BYTES, exempt_prefixes=("/api/recordings",))
+        app.add_exception_handler(RequestValidationError, ValidationErrorHandler())
         app.include_router(ApiRouterFactory(self._service).create())
         if self._recordings is not None:
             app.include_router(RecordingRouterFactory(self._recordings).create())

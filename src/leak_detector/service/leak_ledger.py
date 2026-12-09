@@ -92,8 +92,11 @@ class LeakLedger:
 
     def set_dry_pipes(self, pipe_ids: Iterable[str]) -> None:
         """Pipes with no water supply now. Leaks on them stop losing water until the supply comes back."""
+        dry = set(pipe_ids)
+        if dry == self._dry_pipes:
+            return  # nothing changes, so there is nothing to bank (this runs on every request)
         self._settle()
-        self._dry_pipes = set(pipe_ids)
+        self._dry_pipes = dry
 
     def keep_pipes(self, pipe_ids: Iterable[str]) -> None:
         """Forget leaks on pipes that were removed from the building (their losses still count)."""
@@ -112,6 +115,10 @@ class LeakLedger:
                 self.repair(leak_id)
             else:
                 self._active[leak_id] = moved
+
+    def sounding(self) -> list[ActiveLeak]:
+        """Active leaks whose pipes have water, as stored: cheaper than ``view`` (no totals or water lost)."""
+        return [leak for leak in self._active.values() if self._flowing(leak)]
 
     def view(self) -> LeakLedgerView:
         """Active leaks with water lost so far, totals, cost and leak counts per pipe."""

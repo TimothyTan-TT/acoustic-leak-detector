@@ -27,6 +27,9 @@ class PipeRecordService:
     details without one), works out the key dates, and logs every leak repair as maintenance.
     """
 
+    SHOWN_ENTRIES = 100
+    """Newest entries sent with a record. Every repair is logged, so a busy pipe's history keeps growing."""
+
     def __init__(
         self,
         store: PipeRecordStore,
@@ -145,7 +148,8 @@ class PipeRecordService:
             age_years=None if details.installed_on is None else round((today - details.installed_on).days / 365.25, 1),
             leak_repairs=sum(e.kind is MaintenanceKind.LEAK_REPAIR for e in entries),
             demo_details=demo,
-            entries=entries,
+            entries=entries[: self.SHOWN_ENTRIES],
+            entry_count=len(entries),
         )
 
     @staticmethod

@@ -525,6 +525,9 @@ function drawHeatmap(layer, labelLayer) {
   }
 }
 
+/** Above this many active leaks the map draws leak dots without their animated drips. */
+const DRIPPING_LEAKS_MAX = 40;
+
 let lastFrame = null;
 /** Animation frame: move the dashes along each water line at a speed set by its flow. */
 function animateWater(now) {
@@ -664,11 +667,12 @@ function draw() {
   // Leak dots go above the AI's position markers so they can always be clicked to repair.
   state.leakAges = new Map();
   if (state.leaks && !state.editing) {
+    const drips = state.leaks.active.length <= DRIPPING_LEAKS_MAX; // hundreds of animated drips stall the page
     for (const leak of state.leaks.active) {
       const p = leakPoint(leak);
       if (!p) continue;
       const g = svg("g", { class: "active-leak" }, markerLayer);
-      for (const [i, dx] of [-5, 0, 5].entries()) {
+      for (const [i, dx] of (drips ? [-5, 0, 5] : []).entries()) {
         svg("circle", { cx: p.x + dx, cy: p.y + 6, r: 2, class: "drip", style: `animation-delay:${i * 0.3}s` }, g);
       }
       svg("circle", { cx: p.x, cy: p.y, r: 5.5, class: "leak-dot" }, g);
@@ -1145,6 +1149,9 @@ function renderAlertStrip() {
   badge.textContent = String(count);
 }
 
+/** Most leak chips in the top strip; the rest are counted in a "+N more" chip. */
+const LEAK_CHIPS_SHOWN = 6;
+
 /** Active leaks in the top strip, with how long each has run, so they stay in view on every tab. */
 function renderLeakStrip(active) {
   for (const leak of active) {
@@ -1160,8 +1167,19 @@ function renderLeakStrip(active) {
     return;
   }
   const sorted = [...active].sort((a, b) => leakMinutes(b) - leakMinutes(a));
+  const shown = sorted.slice(0, LEAK_CHIPS_SHOWN); // the longest-running; dozens of chips would fill the screen
+  const more = [];
+  if (sorted.length > shown.length) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "leak-chip more";
+    chip.textContent = `+${sorted.length - shown.length} more`;
+    chip.title = "Every active leak is drawn on the building map. Show the map.";
+    chip.addEventListener("click", () => showView("map"));
+    more.push(chip);
+  }
   strip.replaceChildren(
-    ...sorted.map((leak) => {
+    ...shown.map((leak) => {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "leak-chip";
@@ -1175,6 +1193,7 @@ function renderLeakStrip(active) {
       chip.addEventListener("click", () => showView("map"));
       return chip;
     }),
+    ...more,
   );
 }
 
@@ -1396,6 +1415,23 @@ function addLogRow(outcome) {
       <td>${confidence}</td><td>${loud}</td><td>${sensors}</td><td>${error}</td>`;
     body.appendChild(row);
   }
+}
+
+/**
+ * Wrap a polling function so a tick is skipped while the previous call is still waiting on the server. Without it a
+ * slow or busy server gets a growing pile of requests every second, and late answers overwrite newer ones.
+ * @param {() => Promise<void>} poll the function setInterval would call
+ * @returns {() => void}
+ */
+function singleFlight(poll) {
+  let running = false;
+  return () => {
+    if (running) return;
+    running = true;
+    poll().finally(() => {
+      running = false;
+    });
+  };
 }
 
 /** Promise that resolves after ms milliseconds. */
@@ -2604,11 +2640,19 @@ function checkedImport(layout) {
   return { name, sensors, pipes, taps };
 }
 
+/** Longest pasted layout read; the server refuses request bodies over 2 MB. */
+const PASTED_LAYOUT_MAX_CHARS = 2 * 1024 * 1024;
+
 /** Replace the draft with the pasted JSON, if it describes a drawable building. */
 function importLayout() {
   const previous = state.draft;
+  const text = $("#layout-json").value;
+  if (text.length > PASTED_LAYOUT_MAX_CHARS) {
+    setEditorError(`That paste is ${(text.length / 1e6).toFixed(1)} million characters. A building layout can be at most 2 MB.`);
+    return;
+  }
   try {
-    state.draft = checkedImport(JSON.parse($("#layout-json").value));
+    state.draft = checkedImport(JSON.parse(text));
     $("#layout-name").value = state.draft.name;
     state.selected = null;
     setEditorError("");
@@ -3074,7 +3118,7 @@ function renderPipeRecord() {
     `<div class="${record.inspection_overdue ? "overdue" : ""}" title="The last inspection (or the install date) plus the inspection interval">` +
     `<span>Next inspection</span><strong>${formatDate(due)}</strong><small>${dueText}</small></div>`;
   if (!state.pipeEditingDetails) renderPipeAsset(record);
-  renderPipeHistory(record.entries);
+  renderPipeHistory(record.entries, record.entry_count ?? record.entries.length);
 }
 
 /** Build the parts of the record that stay put while it refreshes, including the form for logging a visit. */
@@ -3154,9 +3198,14 @@ function renderPipeAssetForm() {
   $('#pd-asset-form [name="installed_on"]').focus();
 }
 
-/** The maintenance history, newest first, each entry with a delete button. */
-function renderPipeHistory(entries) {
-  $("#pd-history").innerHTML = entries.length
+/**
+ * The maintenance history, newest first, each entry with a delete button.
+ * @param {object[]} entries the newest entries, as the server sent them
+ * @param {number} total how many entries the pipe has in all (older ones beyond `entries` are not shown)
+ */
+function renderPipeHistory(entries, total) {
+  const older = total - entries.length; // the server sends only the newest entries of a long history
+  $("#pd-history").innerHTML = (entries.length
     ? entries
         .map((e) => {
           const kind = KIND_NAMES[e.kind] ?? e.kind;
@@ -3175,7 +3224,8 @@ function renderPipeHistory(entries) {
           </li>`;
         })
         .join("")
-    : '<li class="muted small">Nothing logged yet.</li>';
+    : '<li class="muted small">Nothing logged yet.</li>') +
+    (older > 0 ? `<li class="muted small">Showing the latest ${entries.length} of ${total} entries; ${older} older ${older === 1 ? "entry is" : "entries are"} kept but not shown.</li>` : "");
 }
 
 /** Send a change to the open pipe's record and show the updated record; false if it failed. */
@@ -3299,7 +3349,7 @@ async function main() {
     loadPipeRecord(); // each repair was logged as maintenance on its pipe
   });
   loadLeaks();
-  setInterval(loadLeaks, 1000);
+  setInterval(singleFlight(loadLeaks), 1000);
   $("#heatmap-toggle").addEventListener("change", (event) => {
     state.heatmap = event.target.checked;
     draw();
@@ -3308,7 +3358,7 @@ async function main() {
   setupHealthEditor();
   setupClockAndResets();
   loadTelemetry();
-  setInterval(loadTelemetry, 1000);
+  setInterval(singleFlight(loadTelemetry), 1000);
   if (!REDUCED_MOTION) requestAnimationFrame(animateWater);
   $("#config-form").addEventListener("submit", (event) => {
     event.preventDefault();

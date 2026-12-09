@@ -108,6 +108,12 @@ and warns once if part of the building isn't piped to any pump. Active leaks fol
 pipe or tap when the layout changes. Layouts are saved to `LEAK_DETECTOR_LAYOUT_PATH`
 (default `~/.config/leak_detector/layout.json`).
 
+Other limits that keep the demo responsive under abuse: request bodies over 2 MB are refused
+with 413 (recording uploads allow 20 MB), validation errors never echo the request back, a
+pipe's page shows its newest 100 maintenance entries (all are kept), and with more than 40
+active leaks the map drops the drip animation and the top bar lists the 6 longest-running
+leaks plus a "+N more" chip. There is still no cap on active leaks.
+
 ### Pipe details and maintenance records
 
 Click a pipe section (the pipe between two sensors) to go to its own page. The address
