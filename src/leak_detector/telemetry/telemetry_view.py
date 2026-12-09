@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict
 
+from leak_detector.telemetry.day_type import DayType
 from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_report import NightFlowReport
@@ -16,6 +17,8 @@ class TelemetryView(BaseModel):
     flow: list[FlowSample]
     demo_minutes_per_second: float
     clock_minute_of_day: int
+    day_type: DayType
+    """Whether the building clock is on a weekday or the weekend."""
     night_flow: NightFlowReport
     tap_lpm: float
     """Flow through one tap the operator turned on."""

@@ -3384,12 +3384,16 @@ function renderFlowChart(telemetry) {
   const now = samples[samples.length - 1];
   const gap = now.supply_lpm - now.metered_lpm;
   $("#building-clock").textContent = clockText(telemetry.clock_minute_of_day);
+  $("#building-day").textContent = DAY_TYPE_TEXT[telemetry.day_type] ?? "Weekday";
   renderNightFlow(telemetry.night_flow);
   $("#flow-note").textContent =
     `Last three building hours (1 s = ${telemetry.demo_minutes_per_second} building minute). Now: ${now.supply_lpm.toFixed(1)} L/min in, ` +
     `${now.metered_lpm.toFixed(1)} L/min metered` +
     (gap > 0.05 ? `, ${gap.toFixed(1)} L/min unaccounted for.` : ", balanced.");
 }
+
+/** How each kind of building day is shown beside the clock. */
+const DAY_TYPE_TEXT = { weekday: "Weekday", weekend: "Weekend" };
 
 /** Minutes after midnight as HH:MM. */
 function clockText(minuteOfDay) {
@@ -3608,6 +3612,7 @@ function setupClockAndResets() {
     form.hidden = !form.hidden;
     if (!form.hidden) {
       form.elements.time.value = clockText(state.telemetry?.clock_minute_of_day ?? 0);
+      form.elements.day_type.value = state.telemetry?.day_type ?? "weekday";
       form.elements.time.focus();
     }
   });
@@ -3616,7 +3621,7 @@ function setupClockAndResets() {
     event.preventDefault();
     const [h, m] = form.elements.time.value.split(":").map(Number);
     try {
-      await api("/api/clock", { method: "PUT", body: JSON.stringify({ minute_of_day: h * 60 + m }) });
+      await api("/api/clock", { method: "PUT", body: JSON.stringify({ minute_of_day: h * 60 + m, day_type: form.elements.day_type.value }) });
       form.hidden = true;
       await loadTelemetry();
     } catch (error) {
