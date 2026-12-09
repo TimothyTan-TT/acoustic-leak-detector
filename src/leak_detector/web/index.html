@@ -9,9 +9,12 @@
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>Acoustic Leak Detector</h1>
-      <p class="subtitle">Demo building · simulated sensors</p>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Acoustic Leak Detector</h1>
+        <p class="subtitle">Demo building · simulated sensors</p>
+      </div>
     </div>
     <div class="status-strip" aria-live="polite">
       <div class="clock-wrap">
@@ -25,7 +28,10 @@
       <div class="leak-strip" id="leak-strip"><span class="muted">No active leaks</span></div>
       <div class="alert-strip" id="alert-strip" aria-label="Sensor and pump alerts"></div>
     </div>
-    <div class="model-info" id="model-info">Loading model…</div>
+    <div class="topbar-end">
+      <div class="model-info" id="model-info">Loading model…</div>
+      <button type="button" class="help-button" id="btn-help" aria-controls="guide" title="Show the quick start guide">? Quick start</button>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="Dashboard sections">
@@ -35,32 +41,72 @@
     <button type="button" role="tab" data-view="events">Events &amp; AI</button>
   </nav>
 
+  <section class="guide" id="guide" aria-label="Quick start" hidden>
+    <div class="guide-steps">
+      <h2>Quick start</h2>
+      <ol>
+        <li><span class="step-n">1</span><div><b>Make a sound</b>Press <em>Random event</em> in the Simulate panel, or click any pipe on the map.</div></li>
+        <li><span class="step-n">2</span><div><b>Watch the sensors</b>The closest sensor blinks <span class="txt-red">red</span>, the second one <span class="txt-yellow">yellow</span>.</div></li>
+        <li><span class="step-n">3</span><div><b>Read the AI verdict</b><em>Latest event</em> says if it is a real leak or a false alarm, how bad it is and where.</div></li>
+        <li><span class="step-n">4</span><div><b>Fix it</b>Click the red leak dot on the map (or <em>Repair all</em>) to stop losing water.</div></li>
+      </ol>
+    </div>
+    <button type="button" class="small primary" id="btn-guide-close">Got it</button>
+  </section>
+
   <main class="layout">
     <div class="main-col">
     <section class="card map-card" data-tab="map">
       <div class="card-head">
         <h2>Pipe network <button type="button" id="btn-edit" class="small">Edit building</button> <button type="button" id="btn-taps-auto" class="small" hidden>Taps back to automatic</button></h2>
-        <ul class="legend">
-          <li><span class="dot ok"></span>Listening</li>
-          <li><span class="dot red"></span>Closest sensor</li>
-          <li><span class="dot yellow"></span>Second sensor</li>
-          <li><span class="dot offline"></span>Offline</li>
-          <li><span class="dot ok pump-dot"></span>Pump (dashed = standby; click to swap; ✕ = failed, click to repair)</li>
-          <li><span class="dot fault"></span>Sensor fault</li>
-          <li><span class="dot leak"></span>Active leak (click to repair)</li>
-          <li><span class="diamond"></span>AI estimate</li>
-          <li><span class="dot truth"></span>Where the simulated sound really came from</li>
-          <li><span class="dash"></span>Coverage gap</li>
-          <li><span class="mat-swatch copper"></span>Copper</li>
-          <li><span class="mat-swatch upvc"></span>uPVC</li>
-          <li><span class="water-swatch"></span>Water flow</li>
-          <li><span class="tap-swatch open"></span>Tap in use</li>
-          <li><span class="tap-swatch"></span>Tap off</li>
-          <li><label class="toggle"><input type="checkbox" id="heatmap-toggle"> Leak history heatmap</label></li>
+        <label class="toggle"><input type="checkbox" id="heatmap-toggle"> Leak history heatmap</label>
+      </div>
+      <details class="legend-box" id="map-legend" open>
+        <summary>Map key</summary>
+        <div class="legend-groups">
+          <div>
+            <h3>Sensors</h3>
+            <ul class="legend">
+              <li><span class="dot ok"></span>Listening</li>
+              <li><span class="dot red"></span>Closest to the sound</li>
+              <li><span class="dot yellow"></span>Second closest</li>
+              <li><span class="dot offline"></span>Offline</li>
+              <li><span class="dot fault"></span>Sensor fault</li>
+              <li title="Dashed ring = standby pump. ✕ = failed pump."><span class="dot ok pump-dot"></span>Pump (dashed = standby, ✕ = failed)</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Leaks and AI</h3>
+            <ul class="legend">
+              <li><span class="dot leak"></span>Active leak, with how long it has run</li>
+              <li><span class="diamond"></span>Where the AI thinks it is</li>
+              <li title="Only in this demo: the simulator knows the true spot, so you can check the AI."><span class="dot truth"></span>Where it really is (demo only)</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Pipes and water</h3>
+            <ul class="legend">
+              <li><span class="mat-swatch copper"></span>Copper pipe</li>
+              <li><span class="mat-swatch upvc"></span>uPVC pipe</li>
+              <li><span class="water-swatch"></span>Water flowing</li>
+              <li title="A pipe needs a working sensor at each end to be monitored."><span class="dash"></span>Not monitored (coverage gap)</li>
+              <li><span class="tap-swatch open"></span>Tap in use</li>
+              <li><span class="tap-swatch"></span>Tap off</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+      <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
+      <div class="click-help" id="click-help">
+        <span class="click-help-title">What you can click</span>
+        <ul>
+          <li><b>Pipe</b> simulate a sound there (type and strength from <em>Configure an event</em>)</li>
+          <li><b>Tap</b> make it leak · <kbd>Right-click</kbd> or <kbd>Shift</kbd>+click turns it on or off</li>
+          <li><b><span class="dot leak"></span> Leak dot</b> repair it</li>
+          <li><b>Sensor</b> take it offline, bring it back, or clear a fault</li>
+          <li><b>Pump</b> swap duty and standby · click a failed one (✕) to repair</li>
         </ul>
       </div>
-      <svg id="network" viewBox="0 0 980 600" role="img" aria-label="Building pipe network with sensors"></svg>
-      <p class="hint">Click a pipe to simulate an event there (uses the event type and intensity under Configure). Click a tap to make it leak. Click a red leak dot to repair it. Right-click (or Shift+click) a tap to turn it on or off. Click a pump to swap duty and standby. Click a sensor to take it offline, bring it back, or clear a fault. Use Edit building to change the layout.</p>
     </section>
 
     <div class="live-grid">
@@ -85,7 +131,7 @@
           <span class="muted small"><span class="live-dot"></span>Simulated readings, updated every second</span>
         </div>
         <table class="log feed">
-          <thead><tr><th>Sensor</th><th>Location</th><th class="num">Leak band</th><th class="num">Baseline</th><th>Leak probability</th><th>Status</th></tr></thead>
+          <thead><tr><th>Sensor</th><th>Location</th><th class="num" title="Sound level between 500 Hz and 2 kHz, where the hiss of a leak sits">Leak band</th><th class="num" title="The quiet level this sensor learned for its pipe">Baseline</th><th title="Quick live screen: rises as the leak band climbs above the baseline">Leak probability</th><th>Status</th></tr></thead>
           <tbody id="feed-body"></tbody>
         </table>
         <p class="hint">Leak band is the 500 Hz to 2 kHz sound level. Leak probability rises as it climbs above the quiet baseline each sensor learned. It is a quick live screen; the AI verdict in Latest event is the full analysis.</p>
@@ -121,8 +167,8 @@
     <section class="card log-card" data-tab="events">
       <h2>Event log <button type="button" id="btn-clear-log" class="small">Clear log</button></h2>
       <table class="log">
-        <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th>Confidence</th><th>Loudness alarm</th><th>Sensors</th><th>Position error</th></tr></thead>
-        <tbody id="log-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
+        <thead><tr><th>Time</th><th>Simulated</th><th>AI verdict</th><th title="How sure the AI is of its verdict">Confidence</th><th title="What a simple volume threshold would have said, for comparison with the AI">Loudness alarm</th><th title="Closest / second closest sensor">Sensors</th><th title="Distance between where the AI placed the sound and where it really was">Position error</th></tr></thead>
+        <tbody id="log-body"><tr><td colspan="7" class="muted">Nothing yet.</td></tr></tbody>
       </table>
     </section>
     </div>
@@ -207,10 +253,10 @@
 
       <section class="card kpi-card" data-tab="map water">
         <div class="kpis">
-          <div><span>Active leaks</span><strong id="k-active">0</strong></div>
-          <div><span>Leak flow (L/min)</span><strong id="k-flow">0.0</strong></div>
-          <div><span>Water lost</span><strong id="k-lost">0 L</strong></div>
-          <div><span>Cost of loss</span><strong id="k-cost">S$0.00</strong></div>
+          <div title="Leaks that are still running"><span>Active leaks</span><strong id="k-active">0</strong></div>
+          <div title="Water escaping from all active leaks right now"><span>Leak flow (L/min)</span><strong id="k-flow">0.0</strong></div>
+          <div title="Total water lost to leaks since the last reset"><span>Water lost</span><strong id="k-lost">0 L</strong></div>
+          <div title="Water lost at S$1.50 per cubic metre"><span>Cost of loss</span><strong id="k-cost">S$0.00</strong></div>
         </div>
         <div class="row kpi-foot">
           <span class="muted small">Leaks keep running until repaired. Demo clock: 1 s = 1 building minute; water at S$1.50/m³.</span>
@@ -376,5 +422,6 @@
 
   <script src="/static/app.js" type="module"></script>
   <script src="/static/recordings.js" type="module"></script>
+  <script src="/static/guide.js" type="module"></script>
 </body>
 </html>

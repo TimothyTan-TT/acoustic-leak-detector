@@ -1314,7 +1314,9 @@ async function loadModelInfo() {
     const model = await api("/api/model");
     const accuracy = model.validation_accuracy == null ? "" : ` · validation accuracy ${percent(model.validation_accuracy)}`;
     const real = model.n_real_recordings ? ` · also learnt from ${model.n_real_recordings} labelled recording(s)` : "";
-    $("#model-info").textContent = `AI model: ${model.model_type}${accuracy}${real}`;
+    const short = model.validation_accuracy == null ? "ready" : `${percent(model.validation_accuracy)} accurate in testing`;
+    $("#model-info").textContent = `AI model ${short}${model.n_real_recordings ? ` · ${model.n_real_recordings} real recording(s)` : ""}`;
+    $("#model-info").title = `${model.model_type}${accuracy}${real}`;
   } catch (error) {
     $("#model-info").textContent = `Model unavailable: ${error.message}`;
   }
