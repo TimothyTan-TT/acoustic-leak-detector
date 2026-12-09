@@ -126,3 +126,18 @@ def test_replace_battery_resets_to_full_and_drops_a_hand_set_level(client: TestC
     assert reading["battery_pct"] >= 99.9
     assert reading["signal_dbm"] == -100  # the signal setting stays
     assert client.post("/api/sensors/NOPE/battery").status_code == 404
+
+
+def test_fix_signal_gives_a_strong_signal_and_drops_a_hand_set_one(client: TestClient) -> None:
+    sensors = client.get("/api/network").json()["sensors"]
+    read_first, never_read = sensors[2]["sensor_id"], sensors[3]["sensor_id"]
+    client.put(f"/api/sensors/{read_first}/health", json={"battery_pct": 50, "signal_dbm": -110})
+    client.get("/api/telemetry")
+    assert client.post(f"/api/sensors/{read_first}/signal").status_code == 204
+    assert client.post(f"/api/sensors/{never_read}/signal").status_code == 204
+    readings = {r["sensor_id"]: r for r in client.get("/api/telemetry").json()["readings"]}
+    for sensor_id in (read_first, never_read):
+        assert readings[sensor_id]["signal_dbm"] > -65  # strong again (it drifts a little on each read)
+        assert readings[sensor_id]["health"] != "weak signal"
+    assert readings[read_first]["battery_pct"] == 50  # the battery setting stays
+    assert client.post("/api/sensors/NOPE/signal").status_code == 404

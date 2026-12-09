@@ -925,12 +925,14 @@ function sensorAlerts() {
         : { level: "critical", text: `No water from pump set ${members.map((p) => p.sensor_id).join("/")}: ${down} failed`, title: "The floors this pump set feeds have no water. Click a failed pump (✕) on the map to repair it.", view: "map" });
     }
   }
-  const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal"), flat = group("flat battery");
+  const fault = group("fault"), offline = group("offline"), battery = group("low battery"), flat = group("flat battery");
+  // A weak signal is flagged even when the sensor's health shows something else first (such as a low battery).
+  const signal = readings.filter((r) => r.signal_dbm < WEAK_SIGNAL_DBM && r.health !== "flat battery" && r.status !== "offline");
   if (flat.length) alerts.push({ level: "warn", text: `Flat battery: ${flat.length > 2 ? `${flat.length} sensors` : ids(flat)}`, title: `${ids(flat)}. They hear nothing and send nothing, so pipes they watch may not be covered. Replace sets them back to 100%.`, view: "sensors", action: { label: "Replace battery", batteries: flat.map((r) => r.sensor_id) } });
   if (fault.length) alerts.push({ level: "warn", text: `Sensor fault: ${fault.length > 2 ? `${fault.length} sensors` : ids(fault)}`, title: `${ids(fault)}. Check the clamp and wiring, then set it back to Listening on the Sensors tab.`, view: "sensors" });
   if (offline.length) alerts.push({ level: "warn", text: `Offline: ${offline.length > 2 ? `${offline.length} sensors` : ids(offline)}`, title: `${ids(offline)}. Pipes they watch may not be covered.`, view: "sensors" });
   if (battery.length) alerts.push({ level: "info", text: `Low battery: ${battery.length > 2 ? `${battery.length} sensors` : ids(battery, (r) => ` (${Math.round(r.battery_pct)}%)`)}`, title: `${ids(battery, (r) => ` ${Math.round(r.battery_pct)}%`)}. Replace sets them back to 100%.`, view: "sensors", action: { label: "Replace battery", batteries: battery.map((r) => r.sensor_id) } });
-  if (signal.length) alerts.push({ level: "info", text: `Weak signal: ${signal.length > 2 ? `${signal.length} sensors` : ids(signal)}`, title: ids(signal, (r) => ` ${Math.round(r.signal_dbm)} dBm`), view: "sensors" });
+  if (signal.length) alerts.push({ level: "info", text: `Weak signal: ${signal.length > 2 ? `${signal.length} sensors` : ids(signal)}`, title: `${ids(signal, (r) => ` ${Math.round(r.signal_dbm)} dBm`)}. Fix signal sends a technician to re-seat the antenna.`, view: "sensors", action: { label: "Fix signal", signals: signal.map((r) => r.sensor_id) } });
   return alerts;
 }
 
@@ -954,8 +956,13 @@ function renderAlertStrip() {
       fix.type = "button";
       fix.className = `alert-chip alert-action ${a.level}`;
       fix.textContent = a.action.label;
-      fix.title = `Put a fresh battery in ${a.action.batteries.join(", ")}`;
-      fix.addEventListener("click", () => replaceBatteries(a.action.batteries));
+      if (a.action.signals) {
+        fix.title = `Fix the signal of ${a.action.signals.join(", ")}`;
+        fix.addEventListener("click", () => fixSignals(a.action.signals));
+      } else {
+        fix.title = `Put a fresh battery in ${a.action.batteries.join(", ")}`;
+        fix.addEventListener("click", () => replaceBatteries(a.action.batteries));
+      }
       const pair = document.createElement("span");
       pair.className = "alert-pair";
       pair.append(chip, fix);
@@ -2503,6 +2510,7 @@ const HEALTH_CLASS = {
 };
 
 const LOW_BATTERY_PCT = 20; // matches the simulator's low-battery threshold
+const WEAK_SIGNAL_DBM = -85; // and its weak-signal threshold
 
 function renderHealth(readings) {
   $("#health-body").innerHTML = readings
@@ -2512,7 +2520,8 @@ function renderHealth(readings) {
         `<td><strong>${esc(r.sensor_id)}</strong>${r.health_manual ? '<span class="manual-mark" title="Battery or signal set by hand">✎ set</span>' : ""}</td>` +
         `<td>${bar(r.battery_pct / 100, 0.4, 0.2, true)}<span class="muted small">${Math.round(r.battery_pct)}%</span>` +
         `${r.battery_pct < LOW_BATTERY_PCT ? `<button type="button" class="small battery-swap" data-battery="${esc(r.sensor_id)}" title="Put in a fresh battery (100%)">Replace</button>` : ""}</td>` +
-        `<td title="${Math.round(r.signal_dbm)} dBm">${signalBars(r.signal_dbm)}</td>` +
+        `<td title="${Math.round(r.signal_dbm)} dBm">${signalBars(r.signal_dbm)}` +
+        `${r.signal_dbm < WEAK_SIGNAL_DBM && r.health !== "flat battery" ? `<button type="button" class="small battery-swap" data-signal="${esc(r.sensor_id)}" title="Send a technician to re-seat the antenna (strong signal again)">Fix</button>` : ""}</td>` +
         `<td>${heardText(r.last_heard_s)}</td>` +
         `<td class="${HEALTH_CLASS[r.health] ?? ""}">${esc(r.health[0].toUpperCase() + r.health.slice(1))}</td></tr>`,
     )
@@ -2527,6 +2536,11 @@ function setupHealthEditor() {
     const swap = event.target.closest("button[data-battery]");
     if (swap) {
       replaceBatteries([swap.dataset.battery]);
+      return;
+    }
+    const signal = event.target.closest("button[data-signal]");
+    if (signal) {
+      fixSignals([signal.dataset.signal]);
       return;
     }
     const row = event.target.closest("tr[data-sensor]");
@@ -2552,6 +2566,7 @@ function setupHealthEditor() {
   });
   $("#health-auto").addEventListener("click", () => resetHealth(form.elements.sensor_id.value));
   $("#health-battery").addEventListener("click", () => replaceBatteries([form.elements.sensor_id.value]));
+  $("#health-signal").addEventListener("click", () => fixSignals([form.elements.sensor_id.value]));
   $("#health-all-auto").addEventListener("click", () => resetHealth(null));
 }
 
@@ -2561,6 +2576,14 @@ async function replaceBatteries(sensorIds) {
     for (const id of sensorIds) await api(`/api/sensors/${encodeURIComponent(id)}/battery`, { method: "POST" });
   });
   if (sensorIds.includes(state.healthPick)) $("#health-form").elements.battery_pct.value = "";
+}
+
+// A technician re-seats the antenna: a strong signal that drifts on its own again (a hand-set signal goes, the battery setting stays).
+async function fixSignals(sensorIds) {
+  await healthCall(async () => {
+    for (const id of sensorIds) await api(`/api/sensors/${encodeURIComponent(id)}/signal`, { method: "POST" });
+  });
+  if (sensorIds.includes(state.healthPick)) $("#health-form").elements.signal_dbm.value = "";
 }
 
 async function resetHealth(sensorId) {
