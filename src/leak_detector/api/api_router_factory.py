@@ -148,6 +148,13 @@ class ApiRouterFactory:
             except KeyError as error:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
 
+        @router.post("/sensors/{sensor_id}/signal", status_code=status.HTTP_204_NO_CONTENT)
+        def fix_signal(sensor_id: str) -> None:
+            try:
+                service.fix_signal(sensor_id)
+            except KeyError as error:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown sensor {sensor_id}") from error
+
         @router.delete("/sensors/health")
         def clear_sensor_health() -> None:
             service.clear_sensor_health()

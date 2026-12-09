@@ -205,6 +205,7 @@ also publish the image to GitHub Container Registry.
 | GET / PUT | `/api/clock` | Building time as `minute_of_day`; setting it restarts the flow history |
 | PUT | `/api/sensors/{id}/health` | Set a sensor's `battery_pct` / `signal_dbm` by hand (`null` = automatic) |
 | POST | `/api/sensors/{id}/battery` | Replace the battery: back to 100%, a hand-set battery level is dropped |
+| POST | `/api/sensors/{id}/signal` | Fix the signal: back to a strong -60 dBm that drifts again, a hand-set signal is dropped |
 | DELETE | `/api/sensors/health` | Put every sensor's battery and signal back to automatic |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |

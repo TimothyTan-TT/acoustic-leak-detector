@@ -43,6 +43,8 @@ class TelemetrySimulator:
     LOW_BATTERY_PCT = 20.0
     WEAK_SIGNAL_DBM = -85.0
     NO_SIGNAL_DBM = -120.0
+    FIXED_SIGNAL_DBM = -60.0
+    """Signal after a technician fixes it: strong, then drifting like any other sensor's."""
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
     MINUTES_PER_DAY = 24 * 60
     TAP_LPM = TapUsageSimulator.MANUAL_LPM
@@ -67,6 +69,7 @@ class TelemetrySimulator:
         self._dry = False  # set by snapshot when every pump has failed
         self._dry_taps: set[str] = set()  # taps in a zone whose pumps have all failed
         self._fresh_batteries: set[str] = set()  # batteries replaced before the sensor was first read
+        self._fixed_signals: set[str] = set()  # signals fixed before the sensor was first read
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
@@ -157,6 +160,18 @@ class TelemetrySimulator:
         if state is None:
             self._fresh_batteries.add(sensor_id)
 
+    def fix_signal(self, sensor_id: str) -> None:
+        """A technician re-seats the antenna or adds a repeater: a strong signal that drifts on its own again
+        (a hand-set signal is dropped, a hand-set battery stays)."""
+        state = self._sensors.get(sensor_id)
+        if state is not None:
+            state.signal_dbm = self.FIXED_SIGNAL_DBM
+        else:
+            self._fixed_signals.add(sensor_id)
+        override = self._health_overrides.get(sensor_id)
+        if override is not None:
+            self.set_sensor_health(sensor_id, override.model_copy(update={"signal_dbm": None}))
+
     def flat_battery_ids(self) -> set[str]:
         """Sensors whose battery (hand-set or drained) is at 0%."""
         ids = set(self._sensors) | set(self._health_overrides)
@@ -232,7 +247,8 @@ class TelemetrySimulator:
         state = self._sensors.get(sensor_id)
         if state is None:
             battery = 100.0 if sensor_id in self._fresh_batteries else self._rng.uniform(15, 100)
-            state = _SensorState(battery_pct=battery, signal_dbm=self._rng.uniform(-80, -55), last_heard=now)
+            signal = self.FIXED_SIGNAL_DBM if sensor_id in self._fixed_signals else self._rng.uniform(-80, -55)
+            state = _SensorState(battery_pct=battery, signal_dbm=signal, last_heard=now)
             self._sensors[sensor_id] = state
         override = self._health_overrides.get(sensor_id, SensorHealthOverride())
         # The automatic values keep drifting underneath a manual setting, so "back to automatic" picks them up again.
