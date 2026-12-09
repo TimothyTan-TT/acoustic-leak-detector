@@ -208,7 +208,7 @@ also publish the image to GitHub Container Registry.
 | DELETE | `/api/sensors/health` | Put every sensor's battery and signal back to automatic |
 | GET | `/api/telemetry` | Simulated live feed: sensor readings and health, supply vs metered flow |
 | GET / PUT | `/api/layout` | Read or replace the building layout (validated) |
-| POST | `/api/layout/generate` | Generate a block from floors and pipe lengths |
+| POST | `/api/layout/generate` | Generate a block from floors and pipe lengths (a draft: save it with `PUT /api/layout`) |
 | POST | `/api/recordings/analyse?sensor_id=&pipe_id=` | Analyse a WAV file sent as the raw body (`Content-Type: audio/wav`) |
 | POST | `/api/recordings/analyses/{id}/summary` | AI summary for an analysed recording |
 | GET / POST | `/api/recordings` | List labelled recordings; save one (`?label=&intensity=&noise_source=&filename=`, WAV body) |

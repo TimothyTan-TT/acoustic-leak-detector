@@ -2,7 +2,6 @@
 
 import io
 import math
-import wave
 
 import numpy as np
 from numpy.typing import NDArray
@@ -21,6 +20,10 @@ class WavLoader:
     """
 
     MIN_SECONDS = 0.1
+    MIN_RATE_HZ = 1000
+    MAX_RATE_HZ = 384_000
+    MAX_POLYPHASE_FACTOR = 1000
+    """Above this up/down factor a polyphase filter gets huge and slow, so an FFT resample is used instead."""
 
     def __init__(self, sample_rate_hz: int = 8000, max_seconds: float = 30.0) -> None:
         if sample_rate_hz <= 0 or max_seconds <= 0:
@@ -32,8 +35,12 @@ class WavLoader:
         """Decode a WAV file; raises ``ValueError`` if it is not usable."""
         try:
             rate, raw = wavfile.read(io.BytesIO(data))
-        except (ValueError, EOFError, wave.Error) as error:
+        except Exception as error:  # scipy's parser fails in many ways on a damaged file (struct, zero division...)
             raise ValueError(f"not a readable WAV file: {error}") from error
+        if not self.MIN_RATE_HZ <= rate <= self.MAX_RATE_HZ:
+            raise ValueError(f"sample rate {rate} Hz is outside {self.MIN_RATE_HZ} to {self.MAX_RATE_HZ} Hz")
+        if raw.ndim == 2 and raw.shape[1] == 0:
+            raise ValueError("recording has no audio channels")
         channels = 1 if raw.ndim == 1 else int(raw.shape[1])
         mono = self._to_float(raw)
         if mono.ndim == 2:
@@ -65,5 +72,9 @@ class WavLoader:
         if rate == self._sample_rate_hz:
             return x
         divisor = math.gcd(rate, self._sample_rate_hz)
-        resampled = signal.resample_poly(x, self._sample_rate_hz // divisor, rate // divisor)
+        up, down = self._sample_rate_hz // divisor, rate // divisor
+        if max(up, down) > self.MAX_POLYPHASE_FACTOR:  # an odd rate such as 44 099 Hz
+            target = max(1, round(x.size * self._sample_rate_hz / rate))
+            return np.asarray(signal.resample(x, target), dtype=np.float64)
+        resampled = signal.resample_poly(x, up, down)
         return np.asarray(resampled, dtype=np.float64)

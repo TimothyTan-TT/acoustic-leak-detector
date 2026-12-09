@@ -78,6 +78,15 @@ class LeakLedger:
             if leak.location.pipe_id not in keep:
                 self.repair(leak_id)
 
+    def relocate(self, move: Callable[[ActiveLeak], ActiveLeak | None]) -> None:
+        """Put each running leak where ``move`` says after a building edit. None repairs it (its losses still count)."""
+        for leak_id, leak in list(self._active.items()):
+            moved = move(leak)
+            if moved is None:
+                self.repair(leak_id)
+            else:
+                self._active[leak_id] = moved
+
     def view(self) -> LeakLedgerView:
         now = self._clock()
         active = [

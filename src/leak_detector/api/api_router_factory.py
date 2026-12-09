@@ -80,8 +80,8 @@ class ApiRouterFactory:
 
         @router.post("/layout/generate")
         def generate_layout(parameters: LayoutParameters) -> BuildingLayout:
-            service.replace_layout(DemoBuildingFactory().create_layout(parameters))
-            return service.layout()
+            """A generated building to edit. Nothing changes until it is saved with PUT /layout."""
+            return DemoBuildingFactory().create_layout(parameters)
 
         @router.get("/leaks")
         def get_leaks() -> LeakLedgerView:

@@ -2206,16 +2206,51 @@ async function copyLayout() {
   }
 }
 
+// Pasted JSON must hold a drawable building before it replaces the draft; otherwise the draft stays as it was.
+function checkedImport(layout) {
+  const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const isId = (x) => typeof x === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(x);
+  const isNumber = (x) => typeof x === "number" && Number.isFinite(x);
+  const label = (x, id) => (typeof x === "string" && x.trim() ? x.slice(0, 60) : id);
+  if (!isObject(layout) || !Array.isArray(layout.sensors) || !Array.isArray(layout.pipes)) throw new Error("expected sensors and pipes lists");
+  if (layout.taps != null && !Array.isArray(layout.taps)) throw new Error("taps must be a list");
+  const sensors = layout.sensors.map((s, i) => {
+    if (!isObject(s) || !isId(s.sensor_id)) throw new Error(`sensor ${i + 1} needs a sensor_id of letters, digits, - or _`);
+    if (!isNumber(s.x) || !isNumber(s.y)) throw new Error(`sensor ${s.sensor_id} needs numeric x and y`);
+    const kind = s.kind === "pump" ? "pump" : "sensor";
+    return { sensor_id: s.sensor_id, label: label(s.label, s.sensor_id), x: s.x, y: s.y, kind, standby: kind === "pump" && s.standby === true };
+  });
+  const sensorIds = new Set(sensors.map((s) => s.sensor_id));
+  const pipes = layout.pipes.map((p, i) => {
+    if (!isObject(p) || !isId(p.pipe_id)) throw new Error(`pipe ${i + 1} needs a pipe_id of letters, digits, - or _`);
+    for (const end of [p.start_sensor_id, p.end_sensor_id]) {
+      if (!sensorIds.has(end)) throw new Error(`pipe ${p.pipe_id} joins unknown sensor ${String(end).slice(0, 30)}`);
+    }
+    if (!isNumber(p.length_m)) throw new Error(`pipe ${p.pipe_id} needs a numeric length_m`);
+    return { ...p, label: label(p.label, p.pipe_id) };
+  });
+  const pipeIds = new Set(pipes.map((p) => p.pipe_id));
+  const taps = (layout.taps ?? []).map((t, i) => {
+    if (!isObject(t) || !isId(t.tap_id)) throw new Error(`tap ${i + 1} needs a tap_id of letters, digits, - or _`);
+    if (!pipeIds.has(t.pipe_id)) throw new Error(`tap ${t.tap_id} is on unknown pipe ${String(t.pipe_id).slice(0, 30)}`);
+    if (!isNumber(t.position_fraction) || t.position_fraction < 0 || t.position_fraction > 1) throw new Error(`tap ${t.tap_id} needs a position_fraction from 0 to 1`);
+    return { tap_id: t.tap_id, label: label(t.label, t.tap_id), pipe_id: t.pipe_id, position_fraction: t.position_fraction };
+  });
+  const name = typeof layout.name === "string" && layout.name.trim() ? layout.name.slice(0, 80) : "Imported building";
+  return { name, sensors, pipes, taps };
+}
+
 function importLayout() {
+  const previous = state.draft;
   try {
-    const layout = JSON.parse($("#layout-json").value);
-    if (!Array.isArray(layout.sensors) || !Array.isArray(layout.pipes)) throw new Error("expected sensors and pipes lists");
-    state.draft = { name: layout.name ?? "Imported building", sensors: layout.sensors, pipes: layout.pipes, taps: layout.taps ?? [] };
+    state.draft = checkedImport(JSON.parse($("#layout-json").value));
     $("#layout-name").value = state.draft.name;
     state.selected = null;
     setEditorError("");
     showDraft();
   } catch (error) {
+    state.draft = previous;
+    showDraft();
     setEditorError(`Could not read that JSON: ${error.message}`);
   }
 }

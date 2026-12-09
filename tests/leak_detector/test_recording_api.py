@@ -89,6 +89,14 @@ def test_label_must_match_intensity(client: TestClient) -> None:
     wav = simulated_wav(ScenarioSpec.leak(0.3, 2.0))
     response = client.post("/api/recordings?label=large_leak&intensity=0.2", content=wav, headers=WAV)
     assert response.status_code == 422
+    assert response.json()["detail"] == "a large leak needs intensity > 0.5"  # the reason, not a dump of the record
+
+
+def test_damaged_wav_is_rejected_not_a_server_error(client: TestClient) -> None:
+    wav = bytearray(simulated_wav(ScenarioSpec.leak(0.3, 2.0)))
+    wav[22:24] = b"\x00\x00"  # zero channels: scipy divides by zero reading it
+    response = client.post("/api/recordings/analyse", content=bytes(wav), headers=WAV)
+    assert response.status_code == 422
 
 
 def test_retrain_runs_once_at_a_time(client: TestClient, background: list[Callable[[], None]]) -> None:
