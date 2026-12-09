@@ -1,7 +1,10 @@
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Response, status
 
 from leak_detector.analysis.event_summary import EventSummary
 from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.analysis.pipe_sound import PipeSound
 from leak_detector.api.http_errors import HttpErrors
 from leak_detector.api.network_view import NetworkView
 from leak_detector.api.sensor_status_update import SensorStatusUpdate
@@ -12,6 +15,7 @@ from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
 from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.monitoring_service import MonitoringService
+from leak_detector.service.pipe_recording import PipeRecording
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.simulation_request import SimulationRequest
@@ -110,7 +114,7 @@ class ApiRouterFactory:
 
         self._add_live_routes(router)
         self._add_pump_routes(router, service)
-        self._add_sound_route(router, service)
+        self._add_sound_routes(router, service)
 
         @router.get("/model")
         def get_model() -> ModelDescription:
@@ -120,27 +124,44 @@ class ApiRouterFactory:
         return router
 
     @staticmethod
-    def _add_sound_route(router: APIRouter, service: MonitoringService) -> None:
-        """The route to listen to an active leak."""
-
-        @router.get(
-            "/leaks/{leak_id}/sound",
-            response_class=Response,
-            responses={200: {"content": {"audio/wav": {}}, "description": "Stereo WAV, one sensor per channel"}},
+    def _wav(sound: PipeSound) -> Response:
+        """A sound as a WAV response; ``X-Channel-Sensors`` names the sensor on each channel, left first."""
+        return Response(
+            WavEncoder.encode(sound.channels, sound.sample_rate_hz),
+            media_type="audio/wav",
+            headers={"X-Channel-Sensors": ",".join(sound.sensor_ids), "Cache-Control": "no-store"},
         )
+
+    @classmethod
+    def _add_sound_routes(cls, router: APIRouter, service: MonitoringService) -> None:
+        """Routes to listen to an active leak and to a pipe's last ten seconds."""
+        wav: dict[int | str, dict[str, Any]] = {
+            200: {"content": {"audio/wav": {}}, "description": "Stereo WAV, one sensor per channel"}
+        }
+
+        @router.get("/leaks/{leak_id}/sound", response_class=Response, responses=wav)
         def get_leak_sound(leak_id: str) -> Response:
             """What the two sensors bracketing an active leak hear (simulated): a stereo WAV for looping.
 
-            The left channel is one sensor and the right the other; the ``X-Channel-Sensors`` header names them,
-            left first. 404 for no such active leak, 422 when nothing can hear it.
+            404 for no such active leak, 422 when nothing can hear it.
             """
             with HttpErrors.unknown_or_invalid("active leak", leak_id):
-                sound = service.leak_sound(leak_id)
-            return Response(
-                WavEncoder.encode(sound.channels, sound.sample_rate_hz),
-                media_type="audio/wav",
-                headers={"X-Channel-Sensors": ",".join(sound.sensor_ids), "Cache-Control": "no-store"},
-            )
+                return cls._wav(service.leak_sound(leak_id))
+
+        @router.get("/pipes/{pipe_id}/recording")
+        def get_pipe_recording(pipe_id: str, until_s: int | None = None) -> PipeRecording:
+            """What happened on a pipe each second of its last ten, up to ``until_s`` (Unix time; default now)."""
+            with HttpErrors.unknown_or_invalid("pipe", pipe_id):
+                return service.pipe_recording(pipe_id, until_s)
+
+        @router.get("/pipes/{pipe_id}/recording.wav", response_class=Response, responses=wav)
+        def get_pipe_recording_sound(pipe_id: str, until_s: int | None = None) -> Response:
+            """The pipe's last ten seconds as its two end sensors recorded them: start sensor left, end sensor right.
+
+            Pass the ``until_s`` from ``/recording`` to get the sound of exactly that window.
+            """
+            with HttpErrors.unknown_or_invalid("pipe", pipe_id):
+                return cls._wav(service.pipe_recording_sound(pipe_id, until_s))
 
     @staticmethod
     def _add_pump_routes(router: APIRouter, service: MonitoringService) -> None:

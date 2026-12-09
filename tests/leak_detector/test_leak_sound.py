@@ -6,7 +6,7 @@ import wave
 import pytest
 from fastapi.testclient import TestClient
 
-from leak_detector.analysis.leak_sound import LeakSound
+from leak_detector.analysis.pipe_sound import PipeSound
 from leak_detector.api.app_factory import AppFactory
 from leak_detector.api.wav_encoder import WavEncoder
 from leak_detector.domain.sensor_status import SensorStatus
@@ -112,6 +112,6 @@ def test_wav_encoder_clips_and_interleaves() -> None:
 
 def test_leak_sound_checks_its_shape() -> None:
     with pytest.raises(ValueError, match="same number of samples"):
-        LeakSound(sample_rate_hz=8000, sensor_ids=("A", "B"), channels=([0.0], [0.0, 0.1]))
+        PipeSound(sample_rate_hz=8000, sensor_ids=("A", "B"), channels=([0.0], [0.0, 0.1]))
     with pytest.raises(ValueError, match="sample rate"):
-        LeakSound(sample_rate_hz=0, sensor_ids=("A", "B"), channels=([0.0], [0.0]))
+        PipeSound(sample_rate_hz=0, sensor_ids=("A", "B"), channels=([0.0], [0.0]))

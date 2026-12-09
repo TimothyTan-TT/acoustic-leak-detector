@@ -127,6 +127,15 @@ shows:
   the sensor nearer to it. It is simulated by the same synthesizer as the events (see the
   caveats in [What the AI can and can't do](#what-the-ai-can-and-cant-do)), and it stops
   when the leak is repaired or you leave the page.
+- **Last 10 seconds**: every pipe keeps its last ten seconds of sound, as its two end
+  sensors recorded it, and the page loads it on opening (*↻ Latest 10 s* fetches a newer
+  window). The waveforms are marked with what happened: when a leak was running, each
+  event (*Leak starts*, *Fan*, *Thunder*...), and when a sensor recorded nothing because it
+  was offline or its battery was flat. The same story is written out above the waveforms.
+  Rather than holding raw audio for every pipe, the server logs each pipe's state (its
+  leaks and listening sensors) whenever it changes, plus every event. It re-creates the
+  sound from that log with a fixed seed per pipe and second, so a second always plays back
+  identically. The log reaches back 60 seconds.
 - **Where it is**: a small locator map of the building with the pipe highlighted.
 
 Repairing a leak on the map adds a *Leak repair* entry to the pipe's history automatically,
@@ -209,7 +218,8 @@ src/
     domain/                 building model: PipeNetwork, Pipe, Sensor, Tap, BuildingLayout
     simulation/             ScenarioPlanner turns a request into a fully specified event
     service/                MonitoringService (use cases), OutcomeFactory, EventHistory,
-                            LeakLedger (water loss), LeakRelocator (leaks follow edits)
+                            LeakLedger (water loss), LeakRelocator (leaks follow edits),
+                            PipeSoundLog + PipeRecordingRenderer (every pipe's last 10 s)
     telemetry/              TelemetrySimulator: live feed, taps, demand, night-flow check
     analysis/               AnalysisGateway protocol and its LeakAnalysisGateway adapter
     recordings/             RecordingGateway: WAV upload, labels, background retraining
@@ -349,6 +359,8 @@ When you add or change an API route, change the engine to match.
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type, validation accuracy and number of real recordings trained on |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
+| GET | `/api/pipes/{id}/recording?until_s=` | What happened on a pipe each second of its last ten (leaks, events, which sensors were listening), up to `until_s` (Unix time, default now) |
+| GET | `/api/pipes/{id}/recording.wav?until_s=` | The sound of those ten seconds: stereo WAV, start sensor left, end sensor right; pass the `until_s` from `/recording` for the same window |
 | GET | `/api/leaks/{id}/sound` | What the leak's two sensors hear: a 4 s stereo WAV (8 kHz, one sensor per channel, named left first in the `X-Channel-Sensors` header); 422 if no sensor can hear it |
 | PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps in its set on standby |
 | POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |

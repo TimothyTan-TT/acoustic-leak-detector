@@ -64,6 +64,26 @@ def test_listening_gives_full_rate_sound_louder_at_the_nearer_sensor(
     assert all(-1.0 <= v <= 1.0 for v in sound.channels[0])
 
 
+def test_recording_a_second_is_repeatable_and_louder_with_a_leak(
+    gateway: LeakAnalysisGateway, network: PipeNetwork
+) -> None:
+    scenario = plan(EventType.LEAK, offset_m=1.0, intensity=0.6)
+    run = network.run_for(scenario.location)
+    assert run is not None
+    quiet = gateway.record(run, PipeMaterial.COPPER, [], seed=42)
+    assert gateway.record(run, PipeMaterial.COPPER, [], seed=42) == quiet
+    assert gateway.record(run, PipeMaterial.COPPER, [], seed=43) != quiet
+    leaking = gateway.record(run, PipeMaterial.COPPER, [scenario], seed=42)
+    assert gateway.record(run, PipeMaterial.COPPER, [scenario], seed=42) == leaking
+    assert len(leaking.channels[0]) == len(quiet.channels[0]) == 8000
+    energy = [sum(v * v for v in sound.channels[0]) for sound in (quiet, leaking)]
+    assert energy[1] > 10 * energy[0]
+    fan = plan(EventType.FAN, offset_m=3.0, intensity=0.7)
+    both = gateway.record(run, PipeMaterial.COPPER, [scenario, fan], seed=42)
+    assert both != leaking
+    assert all(-1.0 <= v <= 1.0 for v in both.channels[1])
+
+
 def test_fan_is_a_false_alarm(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
     scenario = plan(EventType.FAN, intensity=0.6)
     run = network.run_for(scenario.location)

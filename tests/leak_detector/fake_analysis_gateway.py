@@ -1,10 +1,12 @@
 import math
+from collections.abc import Sequence
 
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
 from leak_detector.analysis.event_summary import EventSummary
-from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.analysis.pipe_sound import PipeSound
 from leak_detector.analysis.sensor_fault_report import SensorFaultReport
+from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.simulation.event_type import EventType
 from leak_detector.simulation.scenario_plan import ScenarioPlan
@@ -16,6 +18,7 @@ class FakeAnalysisGateway:
     def __init__(self) -> None:
         self.summary_calls = 0
         self.listen_calls: list[ScenarioPlan] = []
+        self.record_calls: list[tuple[str, tuple[ScenarioPlan, ...], int]] = []
 
     def analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> AcousticAnalysis:
         position = run.position_of(plan.location)
@@ -46,7 +49,7 @@ class FakeAnalysisGateway:
             loudest_level_dbfs=-30.0 if is_leak else -45.0,
         )
 
-    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> LeakSound:
+    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> PipeSound:
         # A tone, louder at the sensor nearer the leak and louder for a bigger leak.
         self.listen_calls.append(plan)
         n = round(duration_s * 8000)
@@ -54,10 +57,19 @@ class FakeAnalysisGateway:
         loud, quiet = 0.1 + 0.4 * plan.intensity, 0.05 + 0.2 * plan.intensity
         start_level, end_level = (loud, quiet) if near_start else (quiet, loud)
         tone = [math.sin(2 * math.pi * 1000 * i / 8000) for i in range(n)]
-        return LeakSound(
+        return PipeSound(
             sample_rate_hz=8000,
             sensor_ids=(run.start_sensor_id, run.end_sensor_id),
             channels=([start_level * v for v in tone], [end_level * v for v in tone]),
+        )
+
+    def record(self, run: PipeRun, material: PipeMaterial, plans: Sequence[ScenarioPlan], seed: int) -> PipeSound:
+        # One second: a faint hum when quiet, louder with every sound source; the seed sets the phase.
+        self.record_calls.append((run.pipes[0].pipe_id, tuple(plans), seed))
+        level = 0.01 + 0.2 * len(plans)
+        wave = [level * math.sin(2 * math.pi * 500 * i / 8000 + seed % 7) for i in range(8000)]
+        return PipeSound(
+            sample_rate_hz=8000, sensor_ids=(run.start_sensor_id, run.end_sensor_id), channels=(wave, wave)
         )
 
     def summarise(self, event_id: str) -> EventSummary:

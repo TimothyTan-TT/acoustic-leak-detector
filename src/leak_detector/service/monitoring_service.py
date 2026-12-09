@@ -1,3 +1,4 @@
+import math
 import random
 import threading
 import uuid
@@ -5,10 +6,11 @@ from collections.abc import Callable
 
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
-from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.model_description import ModelDescription
+from leak_detector.analysis.pipe_sound import PipeSound
 from leak_detector.building.layout_store import LayoutStore
 from leak_detector.domain.building_layout import BuildingLayout
+from leak_detector.domain.pipe import Pipe
 from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
@@ -19,6 +21,11 @@ from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.leak_relocator import LeakRelocator
 from leak_detector.service.outcome_factory import OutcomeFactory
+from leak_detector.service.pipe_recording import PipeRecording
+from leak_detector.service.pipe_recording_renderer import PipeRecordingRenderer
+from leak_detector.service.pipe_second import PipeSecond
+from leak_detector.service.pipe_sound_log import PipeSoundLog
+from leak_detector.service.recording_second import RecordingSecond
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.event_type import EventType
@@ -50,8 +57,11 @@ class MonitoringService:
         layout_name: str = "Demo building",
         ledger: LeakLedger | None = None,
         telemetry: TelemetrySimulator | None = None,
+        sound_log: PipeSoundLog | None = None,
     ) -> None:
         self._network = network
+        self._sounds = sound_log or PipeSoundLog()
+        self._recordings = PipeRecordingRenderer(gateway)
         self._layout_name = layout_name
         self._planner = planner
         self._gateway = gateway
@@ -62,6 +72,7 @@ class MonitoringService:
         self._history = EventHistory(self.HISTORY_SIZE)
         self._repair_listeners: list[Callable[[ActiveLeak], None]] = []
         self._lock = threading.Lock()
+        self._sounds.observe(self._network, self._ledger.view().active)  # every pipe is recorded from the start
 
     def add_repair_listener(self, listener: Callable[[ActiveLeak], None]) -> None:
         """Call ``listener`` with each leak an operator repairs (one at a time or with Repair all).
@@ -116,6 +127,7 @@ class MonitoringService:
                 self._ledger.add(leak_id, location, intensity, None, cause="earthquake")
             if caused:
                 outcome = outcome.model_copy(update={"caused_leak_ids": caused})
+            self._sounds.add_event(plan)  # before _sync, so a new leak's first second is the event itself
             self._sync()  # a failed pump can leave part of the building, and its leaks, without water
             self._history.remember(outcome)
             return outcome
@@ -152,11 +164,12 @@ class MonitoringService:
         with self._lock:
             leak = next((leak for leak in self._ledger.view().active if leak.leak_id == leak_id), None)
             repaired = self._ledger.repair(leak_id)
+            self._sync()  # the pipe goes quiet in its recording
         if repaired and leak is not None:
             self._announce_repairs([leak])
         return repaired
 
-    def leak_sound(self, leak_id: str) -> LeakSound:
+    def leak_sound(self, leak_id: str) -> PipeSound:
         """What the two sensors bracketing an active leak hear right now (simulated), for listening to it.
 
         Raises KeyError when there is no such active leak, and ValueError when the leak makes no sound a sensor
@@ -184,6 +197,38 @@ class MonitoringService:
             # Inside the lock: the synthesizers are shared with simulate() and are not thread-safe.
             return self._gateway.listen(plan, run, self.LISTEN_SECONDS)
 
+    def pipe_recording(self, pipe_id: str, until_s: int | None = None) -> PipeRecording:
+        """What happened on a pipe each second of its last ten (by default up to now); the sound is
+        ``pipe_recording_sound`` with the same ``until_s``.
+
+        Raises KeyError for an unknown pipe and ValueError for a window in the future or older than the log keeps.
+        """
+        pipe, until, seconds = self._pipe_seconds(pipe_id, until_s)
+        return PipeRecording(
+            pipe_id=pipe.pipe_id,
+            sensor_ids=(pipe.start_sensor_id, pipe.end_sensor_id),
+            until_s=until,
+            seconds=[RecordingSecond.of(second) for second in seconds],
+        )
+
+    def pipe_recording_sound(self, pipe_id: str, until_s: int | None = None) -> PipeSound:
+        """The sound of a pipe's last ten seconds as its two end sensors recorded it. Errors as ``pipe_recording``."""
+        pipe, _, seconds = self._pipe_seconds(pipe_id, until_s)
+        return self._recordings.render(pipe, seconds)  # outside the lock: rendering shares nothing
+
+    def _pipe_seconds(self, pipe_id: str, until_s: int | None) -> tuple[Pipe, int, list[PipeSecond]]:
+        """The pipe, the end of the window, and the logged seconds before it."""
+        with self._lock:
+            pipe = self._network.pipe(pipe_id)
+            self._sync()
+            now = math.floor(self._sounds.now())
+            until = now if until_s is None else until_s
+            if until > now:
+                raise ValueError("A recording can't end in the future")
+            if until < self._sounds.earliest_until():
+                raise ValueError(f"Only the last {PipeSoundLog.KEEP_S} seconds are kept")
+            return pipe, until, self._sounds.seconds(pipe_id, until)
+
     def reset_leak_totals(self) -> None:
         """Zero water lost, cost and leak counts while active leaks keep running."""
         with self._lock:
@@ -207,6 +252,7 @@ class MonitoringService:
         with self._lock:
             leaks = self._ledger.view().active
             count = self._ledger.repair_all()
+            self._sync()
         self._announce_repairs(leaks)
         return count
 
@@ -244,6 +290,7 @@ class MonitoringService:
         """Set a sensor online, offline or faulty; KeyError if unknown."""
         with self._lock:
             self._network.set_status(sensor_id, status)
+            self._sync()  # pipe recordings go silent on this sensor's side from now
 
     def set_sensor_health(self, sensor_id: str, override: SensorHealthOverride) -> None:
         """Override a sensor's battery and/or signal; KeyError if unknown."""
@@ -299,6 +346,7 @@ class MonitoringService:
         """
         self._network.set_flat_batteries(self._telemetry.flat_battery_ids())
         self._ledger.set_dry_pipes(self._network.dry_pipe_ids())
+        self._sounds.observe(self._network, self._ledger.view().active)  # stores a snapshot only on a change
 
     def _check_fault_target(self, plan: ScenarioPlan, run: PipeRun) -> None:
         """Refuse a requested sensor fault on a sensor that doesn't listen to the event's pipe."""

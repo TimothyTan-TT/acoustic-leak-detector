@@ -1,5 +1,8 @@
 import threading
 from collections import OrderedDict
+from collections.abc import Sequence
+
+import numpy as np
 
 from leak_analysis import (
     AnalysisResult,
@@ -15,10 +18,10 @@ from leak_analysis import (
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
 from leak_detector.analysis.background_noise_mixer import BackgroundNoiseMixer
 from leak_detector.analysis.event_summary import EventSummary
-from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.loudness_alarm import LoudnessAlarm
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.analysis.octave_spectrum import OctaveSpectrum
+from leak_detector.analysis.pipe_sound import PipeSound
 from leak_detector.analysis.sensor_fault_report import SensorFaultReport
 from leak_detector.domain.pipe_material import PipeMaterial
 from leak_detector.domain.pipe_run import PipeRun
@@ -38,6 +41,7 @@ class LeakAnalysisGateway:
     CACHE_SIZE = 100
     WAVEFORM_WINDOW_S = 0.25
     WAVEFORM_POINTS = 500
+    RECORD_SECOND_S = 1.0
 
     def __init__(
         self,
@@ -104,7 +108,7 @@ class LeakAnalysisGateway:
             loudest_level_dbfs=loudest,
         )
 
-    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> LeakSound:
+    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> PipeSound:
         """What the run's two end sensors hear for this plan, at full sample rate, for ``duration_s`` seconds.
 
         The synthesizer makes short clips (one second by default), so several are joined end to end. Nothing is
@@ -116,10 +120,40 @@ class LeakAnalysisGateway:
         while len(start) < needed:
             for reading in self._synthesise("listen", plan, run).readings:
                 (start if reading.sensor_id == run.start_sensor_id else end).extend(reading.samples)
-        return LeakSound(
+        return PipeSound(
             sample_rate_hz=self._sample_rate_hz,
             sensor_ids=(run.start_sensor_id, run.end_sensor_id),
             channels=(start[:needed], end[:needed]),
+        )
+
+    def record(self, run: PipeRun, material: PipeMaterial, plans: Sequence[ScenarioPlan], seed: int) -> PipeSound:
+        """One second of what the run's two end sensors hear from every plan at once, added together, or just their
+        quiet noise floor when there are none.
+
+        Each plan gets its own synthesizer and noise mixer seeded from ``seed``, so the same arguments always give
+        the same sound and a recording replays identically. Thread-safe: nothing shared is touched.
+        """
+        sensors = self._placements(run)
+        n = round(self._sample_rate_hz * self.RECORD_SECOND_S)
+        mix = np.zeros((2, n))
+        if not plans:
+            quiet = WaveformSynthesizer(seed=seed, attenuation_per_m=material.attenuation_per_m).synthesize(
+                ScenarioSpec(kind=LeakKind.NO_LEAK), sensors, event_id="record", pipe_id=run.pipes[0].pipe_id
+            )
+            readings = {r.sensor_id: r.samples for r in quiet.readings}
+            mix += [readings[run.start_sensor_id][:n], readings[run.end_sensor_id][:n]]
+        for i, plan in enumerate(plans):
+            synthesizer = WaveformSynthesizer(seed=seed + i, attenuation_per_m=plan.material.attenuation_per_m)
+            event = self._synthesise(
+                "record", plan, run, synthesizer, BackgroundNoiseMixer(self._sample_rate_hz, seed + i)
+            )
+            readings = {r.sensor_id: r.samples for r in event.readings}
+            mix += [readings[run.start_sensor_id][:n], readings[run.end_sensor_id][:n]]
+        mix = np.clip(mix, -1.0, 1.0)
+        return PipeSound(
+            sample_rate_hz=self._sample_rate_hz,
+            sensor_ids=(run.start_sensor_id, run.end_sensor_id),
+            channels=(mix[0].tolist(), mix[1].tolist()),
         )
 
     def summarise(self, event_id: str) -> EventSummary:
@@ -150,28 +184,43 @@ class LeakAnalysisGateway:
             real_validation_accuracy=info.real_validation_accuracy,
         )
 
-    def _synthesise(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> SensorEvent:
-        """What the run's two end sensors hear for this plan, with any building noise mixed in."""
-        sensors = [
-            SensorPlacement(sensor_id=run.start_sensor_id, position_m=0.0),
-            SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
-        ]
+    def _synthesise(
+        self,
+        event_id: str,
+        plan: ScenarioPlan,
+        run: PipeRun,
+        synthesizer: WaveformSynthesizer | None = None,
+        mixer: BackgroundNoiseMixer | None = None,
+    ) -> SensorEvent:
+        """What the run's two end sensors hear for this plan, with any building noise mixed in.
+
+        Uses the shared synthesizer for the plan's material and the shared mixer unless others are given.
+        """
         spec = self._spec_for(plan, run.position_of(plan.location))
-        event = self._synthesizers[plan.material].synthesize(
-            spec, sensors, event_id=event_id, pipe_id=plan.location.pipe_id
+        event = (synthesizer or self._synthesizers[plan.material]).synthesize(
+            spec, self._placements(run), event_id=event_id, pipe_id=plan.location.pipe_id
         )
         if not plan.background:
             return event
+        mixer = mixer or self._mixer
         return event.model_copy(
             update={
                 "readings": [
                     r
                     if self._is_dead(plan, r.sensor_id)
-                    else r.model_copy(update={"samples": self._mixer.mix(r.samples, plan.background)})
+                    else r.model_copy(update={"samples": mixer.mix(r.samples, plan.background)})
                     for r in event.readings
                 ]
             }
         )
+
+    @staticmethod
+    def _placements(run: PipeRun) -> list[SensorPlacement]:
+        """The run's two end sensors, at either end of it."""
+        return [
+            SensorPlacement(sensor_id=run.start_sensor_id, position_m=0.0),
+            SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
+        ]
 
     @staticmethod
     def _is_dead(plan: ScenarioPlan, sensor_id: str) -> bool:

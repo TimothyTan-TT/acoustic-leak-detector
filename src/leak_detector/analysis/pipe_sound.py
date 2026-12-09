@@ -2,8 +2,10 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
-class LeakSound:
-    """What the two sensors bracketing a leak hear, at full sample rate: one channel per sensor, start sensor first."""
+class PipeSound:
+    """What the two sensors at the ends of a stretch of pipe hear, at full sample rate: one channel per sensor,
+    start sensor first. Used for listening to a leak and for a pipe's recording of its last seconds.
+    """
 
     sample_rate_hz: int
     sensor_ids: tuple[str, str]
