@@ -8,6 +8,7 @@ class OctaveSpectrum:
     LEAK_BAND_HZ = (500, 2000)
 
     def levels(self, samples: list[float], sample_rate_hz: int) -> list[float]:
+        """Power in each octave band (dB), one value per centre frequency."""
         x = np.asarray(samples, dtype=np.float64)
         if x.size == 0:
             return [-120.0] * len(self.CENTRES_HZ)

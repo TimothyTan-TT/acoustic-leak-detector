@@ -70,6 +70,7 @@ class SignalFeatureExtractor:
         return np.asarray(np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float64)
 
     def _power_spectrogram(self, x: FloatArray) -> FloatArray:
+        """Short-time Fourier power spectrogram (frequency bins x frames) with a Hann window."""
         _, _, stft = signal.stft(
             x,
             fs=self._sample_rate_hz,
@@ -82,11 +83,13 @@ class SignalFeatureExtractor:
         return np.asarray(np.abs(stft) ** 2, dtype=np.float64)
 
     def _mfcc_stats(self, power: FloatArray) -> FloatArray:
+        """Mean and standard deviation over time of each MFCC coefficient."""
         log_mel = np.log(self._filterbank.apply(power) + 1e-10)
         mfcc = fft.dct(log_mel, type=2, axis=0, norm="ortho")[: self.N_MFCC]
         return np.concatenate([mfcc.mean(axis=1), mfcc.std(axis=1)])
 
     def _spectral(self, power: FloatArray) -> FloatArray:
+        """Spectral centroid, bandwidth, 85% roll-off and flatness of the time-averaged spectrum."""
         spectrum = power.mean(axis=1) + 1e-20
         total = float(spectrum.sum())
         centroid = float((self._freqs * spectrum).sum() / total)
@@ -97,6 +100,7 @@ class SignalFeatureExtractor:
         return np.array([centroid, bandwidth, rolloff, flatness])
 
     def _temporal(self, x: FloatArray, power: FloatArray) -> FloatArray:
+        """Time-domain and envelope features: loudness, zero crossings, crest, kurtosis, modulation, band shares."""
         rms = float(np.sqrt(np.mean(x**2)))
         zcr = float(np.mean(np.abs(np.diff(np.signbit(x).astype(np.int8)))))
         crest = float(np.max(np.abs(x)) / (rms + 1e-12))
@@ -111,6 +115,7 @@ class SignalFeatureExtractor:
         return np.array([zcr, np.log10(rms + 1e-9), crest, kurt, depth, mod_hz, *shares])
 
     def _modulation_frequency(self, envelope: FloatArray) -> float:
+        """Strongest rate (Hz) at which the loudness rises and falls, e.g. a fan's beat; 0 for tiny clips."""
         if envelope.size < 4:
             return 0.0
         centred = envelope - envelope.mean()

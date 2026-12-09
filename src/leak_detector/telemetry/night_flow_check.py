@@ -20,6 +20,7 @@ class NightFlowCheck:
         self._last: NightFlowReport | None = None
 
     def observe(self, sample: FlowSample) -> None:
+        """Feed one minute of flow; tracks the lowest supply flow inside the 2-4 AM window."""
         if self.START_MINUTE <= sample.minute_of_day < self.END_MINUTE:
             current = self._running_min
             self._running_min = sample.supply_lpm if current is None else min(current, sample.supply_lpm)
@@ -28,6 +29,7 @@ class NightFlowCheck:
             self._running_min = None
 
     def report(self) -> NightFlowReport:
+        """Tonight's check in progress, else last night's result, else waiting."""
         if self._running_min is not None:
             return self._make(
                 "in_progress",
@@ -39,6 +41,7 @@ class NightFlowCheck:
         return self._make("waiting", None, f"Waiting for the {self.WINDOW} window.")
 
     def _finished(self, minimum: float) -> NightFlowReport:
+        """Verdict on a finished night: probable leak if flow never dropped below the threshold."""
         if minimum > self.THRESHOLD_LPM:
             return self._make(
                 "leak_suspected",
@@ -49,6 +52,7 @@ class NightFlowCheck:
         return self._make("clear", minimum, f"Clear: overnight flow dropped to {minimum:.1f} L/min, as expected.")
 
     def _make(self, state: str, minimum: float | None, message: str) -> NightFlowReport:
+        """Build a report in one of the states waiting, in_progress, clear or leak_suspected."""
         return NightFlowReport.model_validate(
             {
                 "state": state,

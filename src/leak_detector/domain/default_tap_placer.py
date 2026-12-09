@@ -16,6 +16,7 @@ class DefaultTapPlacer:
     FRACTIONS = (1 / 3, 2 / 3)
 
     def place(self, sensors: Sequence[SensorSpec], pipes: Sequence[PipeSpec]) -> list[TapSpec]:
+        """Two taps per horizontal branch, named after floor and unit, for layouts saved before taps existed."""
         at = {s.sensor_id: s for s in sensors}
         placed: list[tuple[str, str, float, float, float]] = []  # tap id, pipe id, fraction, x, y
         floor_of: dict[str, int] = {}
@@ -48,6 +49,7 @@ class DefaultTapPlacer:
 
     @staticmethod
     def _unique(tap_id: str, taken: set[str]) -> str:
+        """A tap id not already taken (adds -2, -3 ... within the 24-character limit) and reserve it."""
         candidate, n = tap_id, 2
         while candidate in taken:
             suffix = f"-{n}"

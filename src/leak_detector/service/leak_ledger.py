@@ -43,6 +43,7 @@ class LeakLedger:
         tap_id: str | None = None,
         cause: str | None = None,
     ) -> None:
+        """Start tracking a new active leak and count it against its pipe."""
         self._leak_counts[location.pipe_id] = self._leak_counts.get(location.pipe_id, 0) + 1
         now = self._clock()
         self._settled_l[leak_id] = 0.0
@@ -58,6 +59,7 @@ class LeakLedger:
         )
 
     def repair(self, leak_id: str) -> bool:
+        """Stop a leak, banking the water it lost; False if no such active leak."""
         leak = self._active.pop(leak_id, None)
         if leak is None:
             return False
@@ -67,6 +69,7 @@ class LeakLedger:
         return True
 
     def repair_all(self) -> int:
+        """Repair every active leak and return how many there were."""
         count = len(self._active)
         for leak_id in list(self._active):
             self.repair(leak_id)
@@ -106,6 +109,7 @@ class LeakLedger:
                 self._active[leak_id] = moved
 
     def view(self) -> LeakLedgerView:
+        """Active leaks with water lost so far, totals, cost and leak counts per pipe."""
         now = self._clock()
         active = [
             leak.model_copy(
@@ -129,6 +133,7 @@ class LeakLedger:
         )
 
     def _flowing(self, leak: ActiveLeak) -> bool:
+        """True unless the leak's pipe is dry (its pumps have all failed)."""
         return leak.location.pipe_id not in self._dry_pipes
 
     def _settle(self) -> None:
@@ -139,6 +144,7 @@ class LeakLedger:
             self._settled_at[leak_id] = now
 
     def _lost(self, leak: ActiveLeak, now: datetime) -> float:
+        """Litres a leak has lost by ``now``, counting only time with water and since the last reset."""
         settled = self._settled_l.get(leak.leak_id, 0.0)
         if not self._flowing(leak):
             return settled
@@ -148,4 +154,5 @@ class LeakLedger:
         return settled + leak.flow_lpm * self._minutes(since, now)
 
     def _minutes(self, since: datetime, now: datetime) -> float:
+        """Building minutes between two wall-clock times (the demo clock runs fast)."""
         return max((now - since).total_seconds(), 0.0) * self.DEMO_MINUTES_PER_SECOND

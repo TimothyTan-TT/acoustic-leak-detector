@@ -21,6 +21,7 @@ class AppFactory:
         self._recordings = recordings
 
     def create(self) -> FastAPI:
+        """Assemble the FastAPI app: API routers, static files, the dashboard page and /health."""
         app = FastAPI(title="Acoustic Leak Detector demo", version=__version__)
         app.include_router(ApiRouterFactory(self._service).create())
         if self._recordings is not None:
@@ -30,10 +31,12 @@ class AppFactory:
 
         @app.get("/", include_in_schema=False)
         def dashboard() -> FileResponse:
+            """Serve the single-page dashboard."""
             return FileResponse(index)
 
         @app.get("/health", include_in_schema=False)
         def health() -> dict[str, str]:
+            """Liveness probe used by the container smoke test."""
             return {"status": "ok"}
 
         return app

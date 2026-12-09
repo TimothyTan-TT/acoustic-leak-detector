@@ -15,6 +15,7 @@ class LayoutStore:
         self._path = path
 
     def load(self) -> BuildingLayout | None:
+        """The saved layout, or None if there is none or it can't be read."""
         if self._path is None or not self._path.exists():
             return None
         try:
@@ -24,6 +25,7 @@ class LayoutStore:
             return None
 
     def save(self, layout: BuildingLayout) -> None:
+        """Write the layout atomically (temporary file, then rename); does nothing without a path."""
         if self._path is None:
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,5 +34,6 @@ class LayoutStore:
         temporary.replace(self._path)
 
     def clear(self) -> None:
+        """Delete the saved layout, if any."""
         if self._path is not None:
             self._path.unlink(missing_ok=True)

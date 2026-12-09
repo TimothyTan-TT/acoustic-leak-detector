@@ -1,17 +1,11 @@
 import random
 import zlib
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from leak_detector.domain.tap_state import TapState
 from leak_detector.telemetry.demand_profile import DemandProfile
+from leak_detector.telemetry.tap_flow import TapFlow
 from leak_detector.telemetry.tap_reading import TapReading
-
-
-@dataclass
-class _Tap:
-    open: bool = False
-    flow_lpm: float = 0.0
 
 
 class TapUsageSimulator:
@@ -28,7 +22,7 @@ class TapUsageSimulator:
 
     def __init__(self, rng: random.Random) -> None:
         self._rng = rng
-        self._taps: dict[str, _Tap] = {}
+        self._taps: dict[str, TapFlow] = {}
 
     @staticmethod
     def household_factor(tap_id: str) -> float:
@@ -38,11 +32,12 @@ class TapUsageSimulator:
     def step(
         self, taps: Sequence[tuple[str, TapState]], profile: DemandProfile, minute_of_day: int
     ) -> list[TapReading]:
+        """Advance every tap by one building minute and return what each is drawing."""
         target = profile.open_share(minute_of_day)
         stop = 1 / self.MEAN_USE_MINUTES
         readings: list[TapReading] = []
         for tap_id, state in taps:
-            tap = self._taps.setdefault(tap_id, _Tap())
+            tap = self._taps.setdefault(tap_id, TapFlow())
             if state is TapState.ON:
                 tap.open, tap.flow_lpm = True, self.MANUAL_LPM
             elif state is TapState.OFF:

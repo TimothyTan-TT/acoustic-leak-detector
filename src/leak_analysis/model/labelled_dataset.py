@@ -23,6 +23,7 @@ class LabelledDataset:
     groups: NDArray[np.str_] = field(default_factory=lambda: np.empty(0, dtype=str))
 
     def __post_init__(self) -> None:
+        """Check every array has one row per example, filling in unit weights and one group per row when omitted."""
         n = self.features.shape[0]
         if self.labels.shape[0] != n or self.intensities.shape[0] != n:
             raise ValueError("features, labels and intensities must have the same length")
@@ -34,6 +35,7 @@ class LabelledDataset:
             raise ValueError("weights and groups must match the number of rows")
 
     def __len__(self) -> int:
+        """Number of examples."""
         return int(self.features.shape[0])
 
     def subset(self, idx: NDArray[np.intp]) -> "LabelledDataset":

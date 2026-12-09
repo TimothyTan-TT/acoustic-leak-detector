@@ -20,6 +20,7 @@ class SensorSpec(BaseModel):
 
     @model_validator(mode="after")
     def _standby_only_for_pumps(self) -> Self:
+        """Reject standby on anything but a pump."""
         if self.standby and self.kind is not SensorKind.PUMP:
             raise ValueError(f"{self.sensor_id}: only a pump can be on standby")
         return self

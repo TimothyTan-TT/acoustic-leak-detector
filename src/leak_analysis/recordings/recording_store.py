@@ -125,12 +125,15 @@ class RecordingStore:
 
     @staticmethod
     def _checked(recording_id: str) -> str:
+        """Return the id if it is 32 hex characters, else raise KeyError, so ids can't reach outside the folder."""
         if len(recording_id) != 32 or any(c not in "0123456789abcdef" for c in recording_id):
             raise KeyError(recording_id)
         return recording_id
 
     def _wav_path(self, recording_id: str) -> Path:
+        """Path of a recording's audio file."""
         return self._root / f"{recording_id}.wav"
 
     def _json_path(self, recording_id: str) -> Path:
+        """Path of a recording's label file."""
         return self._root / f"{recording_id}.json"

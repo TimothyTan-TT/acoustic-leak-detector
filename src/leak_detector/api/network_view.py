@@ -16,6 +16,7 @@ class NetworkView(BaseModel):
 
     @classmethod
     def of(cls, network: PipeNetwork) -> "NetworkView":
+        """Snapshot a network's sensors, pipes and taps with their live status for the API."""
         return cls(
             sensors=[
                 SensorView(

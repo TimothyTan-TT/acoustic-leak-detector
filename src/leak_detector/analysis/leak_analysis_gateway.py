@@ -69,6 +69,10 @@ class LeakAnalysisGateway:
         }
 
     def analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> AcousticAnalysis:
+        """Synthesise what the run's two end sensors hear for this plan, then classify and localise it.
+
+        The result is cached so the event can be summarised later.
+        """
         sensors = [
             SensorPlacement(sensor_id=run.start_sensor_id, position_m=0.0),
             SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
@@ -118,6 +122,10 @@ class LeakAnalysisGateway:
         )
 
     def summarise(self, event_id: str) -> EventSummary:
+        """Plain-language summary of a cached event (Claude if configured, else a template).
+
+        Raises KeyError when the event is no longer cached.
+        """
         with self._lock:
             result = self._results.get(event_id)
         if result is None:
@@ -126,6 +134,7 @@ class LeakAnalysisGateway:
         return EventSummary(event_id=event_id, summary=summarised.summary, source=str(summarised.summary_source))
 
     def describe_model(self) -> ModelDescription:
+        """Type, validation accuracy and classes of the classifier in use ("untrained" if none)."""
         info = self._analyzer.model_info()
         if info is None:
             return ModelDescription(
@@ -150,6 +159,7 @@ class LeakAnalysisGateway:
 
     @staticmethod
     def _spec_for(plan: ScenarioPlan, source_position_m: float) -> ScenarioSpec:
+        """Translate the dashboard's plan into the analysis package's ScenarioSpec."""
         fault_kind = None if plan.fault_kind is None else FaultKind(plan.fault_kind.value)
         if plan.event_type is EventType.LEAK:
             return ScenarioSpec.leak(
@@ -170,6 +180,7 @@ class LeakAnalysisGateway:
         return ScenarioSpec(kind=LeakKind.NO_LEAK, faulty_sensor_id=plan.faulty_sensor_id, fault_kind=fault_kind)
 
     def _waveforms(self, event: SensorEvent) -> dict[str, list[float]]:
+        """A short, downsampled excerpt of each sensor's signal for the dashboard plot."""
         waveforms: dict[str, list[float]] = {}
         for reading in event.readings:
             window = reading.samples[: int(reading.sample_rate_hz * self.WAVEFORM_WINDOW_S)]

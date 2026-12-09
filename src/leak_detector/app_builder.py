@@ -27,6 +27,7 @@ class AppBuilder:
         self._seed = seed
 
     def build(self) -> FastAPI:
+        """Wire up the layout store, planner, analysis engine, service and recordings into the web app."""
         store = LayoutStore(Path(os.environ.get(self.LAYOUT_PATH_ENV, self.DEFAULT_LAYOUT_PATH)))
         layout = store.load() or DemoBuildingFactory().create_layout()
         planner = ScenarioPlanner(random.Random(self._seed))

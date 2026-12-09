@@ -9,6 +9,7 @@ from leak_detector.app_builder import AppBuilder
 
 
 def main() -> None:
+    """Command-line entry point: parse --host/--port/--seed and serve the dashboard with uvicorn."""
     parser = argparse.ArgumentParser(description="Acoustic leak detector demo dashboard")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

@@ -47,6 +47,7 @@ class DemandSettings(BaseModel):
 
     @classmethod
     def of_preset(cls, preset: DemandPreset) -> "DemandSettings":
+        """Settings for a named pattern (weekday, weekend, quiet); a custom preset keeps the defaults."""
         if preset is DemandPreset.CUSTOM:
             return cls(preset=preset)
         return cls(preset=preset, **cls.PRESETS[preset])

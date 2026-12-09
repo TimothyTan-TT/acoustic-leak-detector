@@ -41,6 +41,7 @@ class BuildingNoiseMixer:
         return total
 
     def _unit(self, source: BuildingNoise, n: int) -> FloatArray:
+        """One building noise source (pump, traffic or aircon) at roughly unit level."""
         t = np.arange(n) / self._fs
         match source:
             case BuildingNoise.PUMP:
@@ -58,5 +59,6 @@ class BuildingNoiseMixer:
         return np.asarray(x / (float(np.std(x)) + 1e-12), dtype=np.float64)
 
     def _low_noise(self, n: int, cutoff_hz: float) -> FloatArray:
+        """Low-pass filtered white noise."""
         sos = signal.butter(4, cutoff_hz, btype="low", fs=self._fs, output="sos")
         return np.asarray(signal.sosfilt(sos, self._rng.normal(0.0, 1.0, n)), dtype=np.float64)

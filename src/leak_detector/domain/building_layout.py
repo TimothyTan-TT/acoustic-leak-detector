@@ -23,6 +23,7 @@ class BuildingLayout(BaseModel):
 
     @model_validator(mode="after")
     def _check_topology(self) -> Self:
+        """Reject duplicate ids, pipes to unknown sensors, duplicate or looped pipes, and taps on unknown pipes."""
         sensor_ids = [s.sensor_id for s in self.sensors]
         if len(set(sensor_ids)) != len(sensor_ids):
             raise ValueError("Sensor ids must be unique")

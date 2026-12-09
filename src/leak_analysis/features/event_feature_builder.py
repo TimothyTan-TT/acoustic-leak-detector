@@ -55,6 +55,7 @@ class EventFeatureBuilder:
 
     @staticmethod
     def _correlation_peak(a: FloatArray, b: FloatArray) -> float:
+        """Peak of the normalised cross-correlation of two signals (0 to 1): how alike the two sensors sound."""
         a = a - a.mean()
         b = b - b.mean()
         norm = float(np.sqrt(np.sum(a**2) * np.sum(b**2))) + 1e-12

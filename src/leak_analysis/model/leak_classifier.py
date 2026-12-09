@@ -35,6 +35,7 @@ class LeakClassifier:
 
     @info.setter
     def info(self, value: ModelInfo) -> None:
+        """Attach training metadata (accuracy, sizes) after fitting."""
         self._info = value
 
     @property
@@ -110,5 +111,6 @@ class LeakClassifier:
         return model
 
     def _require_fitted(self) -> None:
+        """Raise RuntimeError if the model is used before it has been trained."""
         if not self._fitted:
             raise RuntimeError("the model has not been trained")

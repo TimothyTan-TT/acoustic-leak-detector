@@ -42,6 +42,7 @@ class LabelledRecording(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        """Reject labels that contradict their intensity or noise source (e.g. a small leak above 0.5)."""
         limit = ScenarioSpec.SMALL_LEAK_MAX_INTENSITY
         if self.label is LeakKind.SMALL_LEAK and not 0.0 < self.intensity <= limit:
             raise ValueError("a small leak needs 0 < intensity <= 0.5")

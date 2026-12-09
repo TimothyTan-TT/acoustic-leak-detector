@@ -18,6 +18,7 @@ class SensorReading(BaseModel):
     @field_validator("samples")
     @classmethod
     def _finite(cls, value: list[float]) -> list[float]:
+        """Reject NaN or infinite samples."""
         if not all(math.isfinite(sample) for sample in value):
             raise ValueError("samples must be finite numbers")
         return value

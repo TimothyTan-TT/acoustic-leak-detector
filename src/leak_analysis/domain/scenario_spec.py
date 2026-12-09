@@ -56,6 +56,7 @@ class ScenarioSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
+        """Reject scenarios whose kind, intensity, source position, noise source and fault fields don't fit together."""
         if self.kind is LeakKind.SMALL_LEAK and not (0.0 < self.intensity <= self.SMALL_LEAK_MAX_INTENSITY):
             raise ValueError("small_leak needs 0 < intensity <= 0.5")
         if self.kind is LeakKind.LARGE_LEAK and self.intensity <= self.SMALL_LEAK_MAX_INTENSITY:

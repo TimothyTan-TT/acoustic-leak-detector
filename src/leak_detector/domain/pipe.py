@@ -18,6 +18,7 @@ class Pipe:
     material: PipeMaterial = PipeMaterial.COPPER
 
     def __post_init__(self) -> None:
+        """Reject pipes with no length or with both ends on the same sensor."""
         if self.length_m <= 0:
             raise ValueError(f"Pipe {self.pipe_id} must have a positive length")
         if self.start_sensor_id == self.end_sensor_id:
