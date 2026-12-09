@@ -14,6 +14,8 @@ class AudioClip:
     sample_rate_hz: int
     original_sample_rate_hz: int
     original_channels: int
+    warnings: tuple[str, ...] = ()
+    """Things about the file that make the analysis less trustworthy, in plain words."""
 
     @property
     def duration_s(self) -> float:

@@ -136,6 +136,8 @@ class LeakAnalysisGateway:
             validation_accuracy=info.validation_accuracy,
             n_training_samples=info.n_training_samples,
             class_names=info.class_names,
+            n_real_recordings=info.n_real_recordings,
+            real_validation_accuracy=info.real_validation_accuracy,
         )
 
     @staticmethod

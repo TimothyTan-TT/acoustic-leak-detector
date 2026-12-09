@@ -230,3 +230,11 @@ also publish the image to GitHub Container Registry.
   recordings can be flagged as a detached sensor and clipped ones as spikes. A phone
   held against a pipe is not a clamp-on sensor, so real verdicts need labelled real
   recordings before they can be trusted.
+- The model hears absolute level (loudness is one of its features), so recorder gain
+  matters: in a check on simulated files, accuracy fell from about 90% to 54% when the
+  same files were 20 dB louder. Intensity is mostly loudness, so it is only meaningful
+  for a calibrated sensor. Labelled recordings from the same sensor and gain fix both.
+- The analysis flags files that distort what the model hears: 8-bit files (their
+  rounding noise sounds like a small leak's hiss), float files beyond -1..1, sample
+  rates under 8 kHz, and files longer than 30 s. A recording that is silent or clipped
+  throughout cannot be saved for training, since training would skip all of it.

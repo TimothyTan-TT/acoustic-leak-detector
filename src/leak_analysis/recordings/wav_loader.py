@@ -22,6 +22,8 @@ class WavLoader:
     MIN_SECONDS = 0.1
     MIN_RATE_HZ = 1000
     MAX_RATE_HZ = 384_000
+    ANALYSIS_BAND_HZ = 4000
+    """Highest frequency the model looks at (half the 8 kHz analysis rate)."""
     MAX_POLYPHASE_FACTOR = 1000
     """Above this up/down factor a polyphase filter gets huge and slow, so an FFT resample is used instead."""
 
@@ -42,11 +44,14 @@ class WavLoader:
         if raw.ndim == 2 and raw.shape[1] == 0:
             raise ValueError("recording has no audio channels")
         channels = 1 if raw.ndim == 1 else int(raw.shape[1])
+        warnings = self._format_warnings(raw, int(rate))
         mono = self._to_float(raw)
         if mono.ndim == 2:
             mono = mono.mean(axis=1)
         if mono.size < self.MIN_SECONDS * rate:
             raise ValueError(f"recording is shorter than {self.MIN_SECONDS} s")
+        if mono.size > self._max_seconds * rate:
+            warnings.append(f"Only the first {self._max_seconds:g} s of {mono.size / rate:.0f} s was used.")
         mono = mono[: int(self._max_seconds * rate)]
         resampled = self._resample(mono, int(rate))
         if not np.all(np.isfinite(resampled)):
@@ -56,7 +61,28 @@ class WavLoader:
             sample_rate_hz=self._sample_rate_hz,
             original_sample_rate_hz=int(rate),
             original_channels=channels,
+            warnings=tuple(warnings),
         )
+
+    def _format_warnings(self, raw: NDArray[np.generic], rate: int) -> list[str]:
+        """Plain-language notes on file formats that distort what the model hears."""
+        warnings: list[str] = []
+        if raw.dtype == np.uint8:
+            warnings.append(
+                "8-bit recording: its rounding noise is louder than a quiet pipe, so a quiet pipe can sound "
+                "like a small leak's hiss. Record at 16-bit or better."
+            )
+        if np.issubdtype(raw.dtype, np.floating) and float(np.max(np.abs(raw[np.isfinite(raw)]), initial=0.0)) > 1.0:
+            warnings.append(
+                "Float samples go beyond -1..1 (the file is not normalised), so the loud parts were cut off. "
+                "Scale the file to -1..1 before uploading."
+            )
+        if rate < 2 * self.ANALYSIS_BAND_HZ:
+            warnings.append(
+                f"Recorded at {rate} Hz, so nothing above {rate // 2} Hz was captured; small-leak hiss sits "
+                f"up to {self.ANALYSIS_BAND_HZ} Hz. Record at 8 kHz or more."
+            )
+        return warnings
 
     @staticmethod
     def _to_float(raw: NDArray[np.generic]) -> NDArray[np.float64]:

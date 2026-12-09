@@ -14,4 +14,6 @@ class RecordingAnalysis(BaseModel):
     duration_s: float
     original_sample_rate_hz: int
     original_channels: int
+    warnings: list[str] = []
+    """Plain-language reasons to trust this verdict less (file format, length)."""
     analysis: AcousticAnalysis

@@ -1309,7 +1309,8 @@ async function loadModelInfo() {
   try {
     const model = await api("/api/model");
     const accuracy = model.validation_accuracy == null ? "" : ` · validation accuracy ${percent(model.validation_accuracy)}`;
-    $("#model-info").textContent = `AI model: ${model.model_type}${accuracy}`;
+    const real = model.n_real_recordings ? ` · also learnt from ${model.n_real_recordings} labelled recording(s)` : "";
+    $("#model-info").textContent = `AI model: ${model.model_type}${accuracy}${real}`;
   } catch (error) {
     $("#model-info").textContent = `Model unavailable: ${error.message}`;
   }
@@ -2360,6 +2361,8 @@ async function main() {
   $("#auto-interval").addEventListener("change", () => setAuto($("#auto-toggle").checked));
   setupEditor();
   loadModelInfo();
+  // The Recordings panel announces a retrained model, so the line above stays current.
+  document.addEventListener("model-retrained", loadModelInfo);
 }
 
 main().catch((error) => alertInPanel(`Dashboard failed to load: ${error.message}`));

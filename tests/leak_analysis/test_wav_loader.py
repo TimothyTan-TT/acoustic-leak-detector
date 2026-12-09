@@ -66,3 +66,21 @@ def test_damaged_headers_raise_value_error(offset: int) -> None:
     data[offset : offset + 2] = b"\x00\x00"
     with pytest.raises(ValueError, match=r"WAV|sample rate"):
         WavLoader().load(bytes(data))
+
+
+def test_clean_16_bit_file_has_no_warnings() -> None:
+    assert WavLoader().load(encode(np.round(_tone(8000) * 32767).astype(np.int16), 8000)).warnings == ()
+
+
+@pytest.mark.parametrize(
+    ("samples", "rate", "expected"),
+    [
+        (np.round(_tone(8000) * 127 + 128).astype(np.uint8), 8000, "8-bit"),
+        ((_tone(8000) * 3).astype(np.float32), 8000, "not normalised"),
+        (np.round(_tone(4000, hz=500) * 32767).astype(np.int16), 4000, "nothing above 2000 Hz"),
+        (np.round(_tone(8000, seconds=31) * 32767).astype(np.int16), 8000, "first 30 s of 31 s"),
+    ],
+)
+def test_warns_about_files_that_distort_what_the_model_hears(samples: np.ndarray, rate: int, expected: str) -> None:
+    warnings = WavLoader().load(encode(samples, rate)).warnings
+    assert any(expected in warning for warning in warnings), warnings

@@ -10,3 +10,6 @@ class ModelDescription(BaseModel):
     validation_accuracy: float | None
     n_training_samples: int | None
     class_names: list[str]
+    n_real_recordings: int = 0
+    """Labelled uploaded recordings the model was trained on, besides simulated sound."""
+    real_validation_accuracy: float | None = None
