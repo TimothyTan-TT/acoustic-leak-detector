@@ -30,7 +30,10 @@ def client(service: MonitoringService) -> TestClient:
 
 
 def test_clock_can_be_set_and_history_follows(client: TestClient) -> None:
-    assert client.get("/api/clock").json() == {"minute_of_day": TelemetrySimulator.CLOCK_NOW_AT_START}
+    assert client.get("/api/clock").json() == {
+        "minute_of_day": TelemetrySimulator.CLOCK_NOW_AT_START,
+        "day_type": "weekday",
+    }
     assert client.put("/api/clock", json={"minute_of_day": 7 * 60 + 30}).status_code == 200
     telemetry = client.get("/api/telemetry").json()
     assert telemetry["clock_minute_of_day"] in {7 * 60 + 30, 7 * 60 + 31}

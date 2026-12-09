@@ -70,7 +70,8 @@ Every second the dashboard reads a made-up live feed (`/api/telemetry`, generate
 signal and "last heard", and supply vs metered flow over the last three building hours
 (the gap is water lost). Animated water flows from the duty pump along the pipes, faster
 on the path feeding each leak. The building clock runs one building minute per real second
-from 21:00, and can be set to any time.
+from 21:00 on a weekday, and can be set to any time and to a weekday or the weekend (weekend water use
+has a later, flatter morning peak).
 
 - **Night-flow check**: between 2 and 4 AM, if supply flow never drops below 0.4 L/min,
   the check reports a probable leak. This is the minimum-night-flow method utilities use on
@@ -371,7 +372,7 @@ When you add or change an API route, change the engine to match.
 | POST | `/api/pipes/{id}/maintenance` | Log maintenance or an inspection (`performed_on`, `kind`, `description`, optional `technician`, `cost_sgd`, `condition_after`) |
 | DELETE | `/api/pipes/{id}/maintenance/{entry_id}` | Delete a maintenance entry |
 | POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |
-| GET / PUT | `/api/clock` | Building time as `minute_of_day`; setting it restarts the flow history |
+| GET / PUT | `/api/clock` | Building time as `minute_of_day` plus `day_type` (`weekday` / `weekend`, optional on PUT); setting it restarts the flow history, and a new day switches a weekday/weekend water-use pattern |
 | PUT | `/api/sensors/{id}/health` | Set a sensor's `battery_pct` / `signal_dbm` by hand (`null` = automatic) |
 | POST | `/api/sensors/{id}/battery` | Replace the battery: back to 100%, a hand-set battery level is dropped |
 | POST | `/api/sensors/{id}/signal` | Fix the signal: back to a strong -60 dBm that drifts again, a hand-set signal is dropped |

@@ -18,11 +18,12 @@
     </div>
     <div class="status-strip" aria-live="polite">
       <div class="clock-wrap">
-        <button type="button" class="clock-box" id="clock-button" title="Building clock (1 s = 1 building minute). Click to set the time."><span>Building time ✎</span><strong id="building-clock">--:--</strong></button>
+        <button type="button" class="clock-box" id="clock-button" title="Building clock (1 s = 1 building minute). Click to set the time."><span>Building time ✎ · <em id="building-day">Weekday</em></span><strong id="building-clock">--:--</strong></button>
         <form id="clock-form" class="clock-form" hidden>
           <label>Set building time <input type="time" name="time" required></label>
+          <label>Day <select name="day_type"><option value="weekday">Weekday</option><option value="weekend">Weekend</option></select></label>
           <div class="row"><button type="submit" class="small primary">Set</button><button type="button" class="small" id="clock-cancel">Cancel</button></div>
-          <p class="hint">Flow history and the night-flow check restart from the new time.</p>
+          <p class="hint">Flow history and the night-flow check restart from the new time. The day picks the weekday or weekend water-use pattern (Quiet or Custom is kept).</p>
         </form>
       </div>
       <div class="leak-strip" id="leak-strip"><span class="muted">No active leaks</span></div>

@@ -3,6 +3,8 @@ import random
 import threading
 import uuid
 from collections.abc import Callable
+from types import MappingProxyType
+from typing import ClassVar
 
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
@@ -33,6 +35,7 @@ from leak_detector.simulation.scenario_plan import ScenarioPlan
 from leak_detector.simulation.scenario_planner import ScenarioPlanner
 from leak_detector.simulation.simulation_request import SimulationRequest
 from leak_detector.telemetry.clock_setting import ClockSetting
+from leak_detector.telemetry.day_type import DayType
 from leak_detector.telemetry.demand_preset import DemandPreset
 from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
@@ -45,6 +48,10 @@ class MonitoringService:
 
     HISTORY_SIZE = 50
     LISTEN_SECONDS = 4.0
+    DAY_TYPE_OF_PRESET: ClassVar[MappingProxyType[DemandPreset, DayType]] = MappingProxyType(
+        {DemandPreset.WEEKDAY: DayType.WEEKDAY, DemandPreset.WEEKEND: DayType.WEEKEND}
+    )
+    """Water-use patterns that belong to a kind of day; the clock and the pattern are kept in step."""
     """Length of the sound clip of a leak; the browser loops it."""
 
     def __init__(
@@ -152,11 +159,17 @@ class MonitoringService:
             return self._telemetry.demand
 
     def set_demand(self, settings: DemandSettings) -> DemandSettings:
-        """Apply new water-use settings. A named preset replaces the individual values."""
+        """Apply new water-use settings. A named preset replaces the individual values.
+
+        Picking the weekday or weekend pattern also moves the building clock to that kind of day.
+        """
         if settings.preset is not DemandPreset.CUSTOM:
             settings = DemandSettings.of_preset(settings.preset)
         with self._lock:
             self._telemetry.set_demand(settings)
+            day_type = self.DAY_TYPE_OF_PRESET.get(settings.preset)
+            if day_type is not None:
+                self._telemetry.day_type = day_type
             return settings
 
     def repair_leak(self, leak_id: str) -> bool:
@@ -237,15 +250,23 @@ class MonitoringService:
     def clock(self) -> ClockSetting:
         """The building clock's current time of day."""
         with self._lock:
-            return ClockSetting(minute_of_day=self._telemetry.clock_minute_of_day)
+            return ClockSetting(minute_of_day=self._telemetry.clock_minute_of_day, day_type=self._telemetry.day_type)
 
     def set_clock(self, setting: ClockSetting) -> ClockSetting:
-        """Move the building clock to a chosen time of day."""
+        """Move the building clock to a chosen time of day and, if given, a weekday or the weekend.
+
+        While water use follows the weekday or weekend pattern, changing the day switches to the other
+        pattern. A quiet or custom pattern is kept as the operator set it.
+        """
         with self._lock:
             self._sync()
+            if setting.day_type is not None and setting.day_type is not self._telemetry.day_type:
+                self._telemetry.day_type = setting.day_type
+                if self._telemetry.demand.preset in self.DAY_TYPE_OF_PRESET:
+                    self._telemetry.set_demand(DemandSettings.of_preset(DemandPreset(setting.day_type.value)))
             leak_flow = self._ledger.view().leak_flow_lpm
             self._telemetry.set_time(setting.minute_of_day, leak_flow)
-            return setting
+            return ClockSetting(minute_of_day=setting.minute_of_day, day_type=self._telemetry.day_type)
 
     def repair_all_leaks(self) -> int:
         """Repair every active leak; returns how many were repaired."""

@@ -9,6 +9,7 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.active_leak import ActiveLeak
+from leak_detector.telemetry.day_type import DayType
 from leak_detector.telemetry.demand_profile import DemandProfile
 from leak_detector.telemetry.demand_settings import DemandSettings
 from leak_detector.telemetry.flow_sample import FlowSample
@@ -52,6 +53,7 @@ class TelemetrySimulator:
         self._minute = 0
         self._started = self._clock()
         self._clock_start = self.CLOCK_NOW_AT_START
+        self._day_type = DayType.WEEKDAY
         self._health_overrides: dict[str, SensorHealthOverride] = {}
         self._profile = DemandProfile(DemandSettings())
         self._tap_usage = TapUsageSimulator(rng)
@@ -94,6 +96,7 @@ class TelemetrySimulator:
             flow=list(self._flow),
             demo_minutes_per_second=self.DEMO_MINUTES_PER_SECOND,
             clock_minute_of_day=self._flow[-1].minute_of_day,
+            day_type=self._day_type,
             night_flow=self._night.report(),
             tap_lpm=self.TAP_LPM,
             taps=self._tap_readings(real_taps),
@@ -111,6 +114,16 @@ class TelemetrySimulator:
     def clock_minute_of_day(self) -> int:
         """Building time of the latest flow sample, as minutes after midnight."""
         return self._flow[-1].minute_of_day
+
+    @property
+    def day_type(self) -> DayType:
+        """Whether the building clock is on a weekday or the weekend."""
+        return self._day_type
+
+    @day_type.setter
+    def day_type(self, day_type: DayType) -> None:
+        """Move the building clock to a weekday or the weekend; the time of day is unchanged."""
+        self._day_type = day_type
 
     @property
     def demand(self) -> DemandSettings:
