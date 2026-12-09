@@ -13,3 +13,5 @@ class SensorView(BaseModel):
     kind: SensorKind = SensorKind.SENSOR
     standby: bool = False
     failed: bool = False
+    flat_battery: bool = False
+    """The battery is at 0%: the sensor hears nothing and sends nothing."""

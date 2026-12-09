@@ -42,6 +42,7 @@ class TelemetrySimulator:
     ATTENUATION_PER_M = 0.03
     LOW_BATTERY_PCT = 20.0
     WEAK_SIGNAL_DBM = -85.0
+    NO_SIGNAL_DBM = -120.0
     LEAK_PROBABILITY_MIDPOINT_DB = 6.0
     MINUTES_PER_DAY = 24 * 60
     TAP_LPM = TapUsageSimulator.MANUAL_LPM
@@ -77,9 +78,9 @@ class TelemetrySimulator:
         behind = due - self._minute
         self._dry = bool(network.pumps) and network.duty_pump_id is None  # every pump has failed: no water at all
         # A zone whose pumps have all failed gets no water: its taps run dry and its leaks stop.
-        dry = network.dry_sensor_ids()
-        self._dry_taps = {t.tap_id for t in network.taps if self._pipe_dry(network, t.pipe_id, dry)}
-        leak_flow = sum(leak.flow_lpm for leak in leaks if not self._pipe_dry(network, leak.location.pipe_id, dry))
+        dry = network.dry_pipe_ids()
+        self._dry_taps = {t.tap_id for t in network.taps if t.pipe_id in dry}
+        leak_flow = sum(leak.flow_lpm for leak in leaks if leak.location.pipe_id not in dry)
         for _ in range(min(behind, self.MAX_CATCH_UP_MINUTES)):
             self._step_flow(leak_flow)
         if behind > self.MAX_CATCH_UP_MINUTES:
@@ -156,6 +157,18 @@ class TelemetrySimulator:
         if state is None:
             self._fresh_batteries.add(sensor_id)
 
+    def flat_battery_ids(self) -> set[str]:
+        """Sensors whose battery (hand-set or drained) is at 0%."""
+        ids = set(self._sensors) | set(self._health_overrides)
+        return {sensor_id for sensor_id in ids if self._battery(sensor_id) <= 0.0}
+
+    def _battery(self, sensor_id: str) -> float:
+        override = self._health_overrides.get(sensor_id)
+        if override is not None and override.battery_pct is not None:
+            return override.battery_pct
+        state = self._sensors.get(sensor_id)
+        return 100.0 if state is None else state.battery_pct
+
     def clear_sensor_health(self) -> None:
         """Put every sensor's battery and signal back to automatic."""
         self._health_overrides.clear()
@@ -173,11 +186,6 @@ class TelemetrySimulator:
     def _backfill(self, leak_flow: float = 0.0) -> None:
         for _ in range(self.HISTORY_MINUTES):
             self._step_flow(leak_flow)
-
-    @staticmethod
-    def _pipe_dry(network: PipeNetwork, pipe_id: str, dry: set[str]) -> bool:
-        pipe = next((p for p in network.pipes if p.pipe_id == pipe_id), None)
-        return pipe is not None and pipe.start_sensor_id in dry and pipe.end_sensor_id in dry
 
     def minute_of_day(self, minute: int) -> int:
         return (self._clock_start - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
@@ -231,13 +239,17 @@ class TelemetrySimulator:
         state.battery_pct = max(state.battery_pct - 0.002, 0.0)
         state.signal_dbm = min(max(state.signal_dbm + self._rng.gauss(0, 0.8), -95.0), -45.0)
         battery = override.battery_pct if override.battery_pct is not None else state.battery_pct
-        signal = override.signal_dbm if override.signal_dbm is not None else state.signal_dbm
-        if status is not SensorStatus.OFFLINE:
+        flat = battery <= 0.0
+        # A flat battery powers neither the radio nor the microphone: no signal and nothing heard.
+        signal = (
+            self.NO_SIGNAL_DBM if flat else override.signal_dbm if override.signal_dbm is not None else state.signal_dbm
+        )
+        if status is not SensorStatus.OFFLINE and not flat:
             state.last_heard = now
         baseline = self.baseline_db(sensor_id)
         level: float | None = None
         probability: float | None = None
-        if status is SensorStatus.OK:
+        if status is SensorStatus.OK and not flat:
             level = round(baseline + self._rng.gauss(0, 1.2) + boosts.get(sensor_id, 0.0), 1)
             excess = level - baseline - self.LEAK_PROBABILITY_MIDPOINT_DB
             probability = round(1 / (1 + math.exp(-excess / 1.5)), 3)
@@ -256,6 +268,8 @@ class TelemetrySimulator:
         )
 
     def _health(self, status: SensorStatus, battery_pct: float, signal_dbm: float) -> SensorHealth:
+        if battery_pct <= 0.0:
+            return "flat battery"
         if status is SensorStatus.OFFLINE:
             return "offline"
         if status is SensorStatus.FAULT:

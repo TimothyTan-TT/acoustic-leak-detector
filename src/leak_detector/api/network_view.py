@@ -27,6 +27,7 @@ class NetworkView(BaseModel):
                     kind=s.kind,
                     standby=network.is_standby(s.sensor_id),
                     failed=network.is_failed(s.sensor_id),
+                    flat_battery=network.has_flat_battery(s.sensor_id),
                 )
                 for s in network.sensors
             ],

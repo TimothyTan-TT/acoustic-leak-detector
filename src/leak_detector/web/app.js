@@ -155,7 +155,7 @@ function computeFlows() {
       sensor = upstream.from;
     }
   };
-  for (const leak of state.leaks?.active ?? []) draw(leak.location.pipe_id, leak.flow_lpm, true);
+  for (const leak of state.leaks?.active ?? []) if (leak.flowing !== false) draw(leak.location.pipe_id, leak.flow_lpm, true);
   const open = state.taps.filter((t) => t.open);
   for (const tap of open) draw(tap.pipe_id, tap.lpm, false);
   return flows;
@@ -465,6 +465,7 @@ function pointOn(location) {
 }
 
 function bulbClass(sensor) {
+  if (sensor.flat_battery) return "offline"; // a flat battery: no radio, no hearing
   const alert = state.alert;
   if (alert && sensor.status !== "offline") {
     if (sensor.sensor_id === alert.primary) {
@@ -575,7 +576,7 @@ function draw() {
       age.textContent = leakAgeText(leak);
       state.leakAges.set(leak.leak_id, age);
       svg("title", {}, g).textContent =
-        `${leakName(leak)}${leak.work_order ? ` (${leak.work_order})` : leak.cause ? ` (after the ${leak.cause}, not yet inspected)` : " (not reported by the AI)"} · ${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
+        `${leakName(leak)}${leak.work_order ? ` (${leak.work_order})` : leak.cause ? ` (after the ${leak.cause}, not yet inspected)` : " (not reported by the AI)"} · ${leak.flowing === false ? "no water supply, losing nothing for now" : `${leak.flow_lpm} L/min`} · ${Math.round(leak.water_lost_l)} L lost. Click to repair.`;
       g.addEventListener("click", (event) => {
         event.stopPropagation();
         repairLeak(leak.leak_id);
@@ -593,7 +594,9 @@ function draw() {
       ? `${sensor.label} (${sensor.sensor_id}) · FAILED. Click to repair it; it comes back on standby (or runs, if no other pump is running).`
       : pump && pumpCount() > 1
       ? `${sensor.label} (${sensor.sensor_id}) · ${sensor.standby ? "standby" : "on duty"}. Click to ${sensor.standby ? "run this pump instead" : "switch to the next pump"}. Set its sensor's state on the Sensors tab.`
-      : `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
+      : sensor.flat_battery
+        ? `${sensor.label} (${sensor.sensor_id}) · flat battery: it hears and sends nothing. Replace the battery on the Sensors tab.`
+        : `${sensor.label} (${sensor.sensor_id}) · ${sensor.status}. Click to change.`;
     if (pump) svg("text", { x: sensor.x, y: sensor.y + 4, "text-anchor": "middle", class: "pump-mark" }, bulbLayer).textContent = failed ? "✕" : "P";
     bulb.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -922,7 +925,8 @@ function sensorAlerts() {
         : { level: "critical", text: `No water from pump set ${members.map((p) => p.sensor_id).join("/")}: ${down} failed`, title: "The floors this pump set feeds have no water. Click a failed pump (✕) on the map to repair it.", view: "map" });
     }
   }
-  const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal");
+  const fault = group("fault"), offline = group("offline"), battery = group("low battery"), signal = group("weak signal"), flat = group("flat battery");
+  if (flat.length) alerts.push({ level: "warn", text: `Flat battery: ${flat.length > 2 ? `${flat.length} sensors` : ids(flat)}`, title: `${ids(flat)}. They hear nothing and send nothing, so pipes they watch may not be covered. Replace sets them back to 100%.`, view: "sensors", action: { label: "Replace battery", batteries: flat.map((r) => r.sensor_id) } });
   if (fault.length) alerts.push({ level: "warn", text: `Sensor fault: ${fault.length > 2 ? `${fault.length} sensors` : ids(fault)}`, title: `${ids(fault)}. Check the clamp and wiring, then set it back to Listening on the Sensors tab.`, view: "sensors" });
   if (offline.length) alerts.push({ level: "warn", text: `Offline: ${offline.length > 2 ? `${offline.length} sensors` : ids(offline)}`, title: `${ids(offline)}. Pipes they watch may not be covered.`, view: "sensors" });
   if (battery.length) alerts.push({ level: "info", text: `Low battery: ${battery.length > 2 ? `${battery.length} sensors` : ids(battery, (r) => ` (${Math.round(r.battery_pct)}%)`)}`, title: `${ids(battery, (r) => ` ${Math.round(r.battery_pct)}%`)}. Replace sets them back to 100%.`, view: "sensors", action: { label: "Replace battery", batteries: battery.map((r) => r.sensor_id) } });
@@ -985,11 +989,12 @@ function renderLeakStrip(active) {
       chip.type = "button";
       chip.className = "leak-chip";
       const pipe = state.pipes.get(leak.location.pipe_id);
-      chip.append(`${leak.tap_id ? `Tap ${tapName(leak.tap_id)}` : pipe?.label ?? leak.location.pipe_id}${leak.cause ? ` (${leak.cause})` : ""} · leaking `);
+      const dry = leak.flowing === false;
+      chip.append(`${leak.tap_id ? `Tap ${tapName(leak.tap_id)}` : pipe?.label ?? leak.location.pipe_id}${leak.cause ? ` (${leak.cause})` : ""} · ${dry ? "no supply, " : ""}leaking `);
       const b = document.createElement("b");
       b.textContent = durationText(leakMinutes(leak));
       chip.append(b);
-      chip.title = `${leak.flow_lpm} L/min · ${Math.round(leak.water_lost_l)} L lost. Show on the building map.`;
+      chip.title = `${dry ? "No water reaches this pipe (its pumps have failed), so it is losing nothing for now" : `${leak.flow_lpm} L/min`} · ${Math.round(leak.water_lost_l)} L lost. Show on the building map.`;
       chip.addEventListener("click", () => showView("map"));
       return chip;
     }),
@@ -2442,6 +2447,7 @@ function renderNightFlow(report) {
 }
 
 function feedState(r) {
+  if (r.health === "flat battery") return ["Flat battery", "state-offline"];
   if (r.status === "offline") return ["Offline", "state-offline"];
   if (r.status === "fault") return ["Fault", "state-fault"];
   if (r.leak_probability >= 0.5) return ["Leak suspected", "state-leak"];
@@ -2484,6 +2490,7 @@ const HEALTH_CLASS = {
   "weak signal": "state-warn",
   offline: "state-offline",
   fault: "state-fault",
+  "flat battery": "state-offline",
 };
 
 const LOW_BATTERY_PCT = 20; // matches the simulator's low-battery threshold

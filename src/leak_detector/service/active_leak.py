@@ -23,3 +23,5 @@ class ActiveLeak(BaseModel):
     """Water lost since the totals were last reset."""
     minutes_running: float = 0.0
     """Building minutes since the leak started."""
+    flowing: bool = True
+    """False while its pipe has no water supply (every pump feeding it has failed): it loses nothing then."""

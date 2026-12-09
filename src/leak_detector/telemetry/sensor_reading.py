@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict
 
 from leak_detector.domain.sensor_status import SensorStatus
 
-SensorHealth = Literal["good", "low battery", "weak signal", "offline", "fault"]
+SensorHealth = Literal["good", "low battery", "weak signal", "offline", "fault", "flat battery"]
 
 
 class SensorReading(BaseModel):
