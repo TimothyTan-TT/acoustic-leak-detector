@@ -44,3 +44,25 @@ def test_rejects_garbage_and_too_short() -> None:
         WavLoader().load(b"definitely not audio")
     with pytest.raises(ValueError, match="shorter than"):
         WavLoader().load(encode(_tone(8000, seconds=0.05).astype(np.float32), 8000))
+
+
+@pytest.mark.parametrize("rate", [1, 999, 384_001, 10_000_019])
+def test_rejects_sample_rates_outside_the_supported_range(rate: int) -> None:
+    # A huge or odd rate would make the resampling filter enormous (seconds of CPU, gigabytes of memory).
+    with pytest.raises(ValueError, match="sample rate"):
+        WavLoader().load(encode(np.zeros(max(rate // 5, 10), dtype=np.int16), rate))
+
+
+def test_odd_sample_rate_is_resampled_quickly() -> None:
+    clip = WavLoader().load(encode(_tone(44_099).astype(np.float32), 44_099))
+    assert clip.sample_rate_hz == 8000
+    assert clip.duration_s == pytest.approx(1.0, abs=0.01)
+    assert float(np.max(np.abs(clip.samples))) == pytest.approx(0.5, abs=0.05)
+
+
+@pytest.mark.parametrize("offset", [4, 12, 16, 20, 22, 24, 32, 34])
+def test_damaged_headers_raise_value_error(offset: int) -> None:
+    data = bytearray(encode(_tone(8000).astype(np.float32), 8000))
+    data[offset : offset + 2] = b"\x00\x00"
+    with pytest.raises(ValueError, match=r"WAV|sample rate"):
+        WavLoader().load(bytes(data))

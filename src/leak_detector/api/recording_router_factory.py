@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from leak_analysis import LeakKind, NoiseSource
@@ -39,7 +40,7 @@ class RecordingRouterFactory:
             try:
                 return await run_in_threadpool(gateway.analyse, data, sensor_id, pipe_id)
             except ValueError as error:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, self._message(error)) from error
 
         @router.post("/analyses/{event_id}/summary")
         async def summarise(event_id: str) -> EventSummary:
@@ -77,7 +78,7 @@ class RecordingRouterFactory:
                 )
                 return await run_in_threadpool(gateway.save, data, labelled)
             except ValueError as error:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, self._message(error)) from error
 
         @router.delete("/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
         def delete(recording_id: str) -> Response:
@@ -97,6 +98,13 @@ class RecordingRouterFactory:
                 raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
 
         return router
+
+    @staticmethod
+    def _message(error: ValueError) -> str:
+        """A short reason, not pydantic's full dump of the record it was building."""
+        if isinstance(error, ValidationError):
+            return "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
+        return str(error)
 
     async def _read_wav(self, request: Request) -> bytes:
         declared = request.headers.get("content-length")

@@ -15,6 +15,7 @@ from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
+from leak_detector.service.leak_relocator import LeakRelocator
 from leak_detector.service.pump_failure import PumpFailure
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
@@ -71,9 +72,10 @@ class MonitoringService:
         network = PipeNetwork.from_layout(layout)
         with self._lock:
             network.copy_statuses_from(self._network)
+            self._ledger.relocate(LeakRelocator(self._network, network).relocate)
+            self._ledger.keep_pipes(p.pipe_id for p in layout.pipes)
             self._network = network
             self._layout_name = layout.name
-            self._ledger.keep_pipes(p.pipe_id for p in layout.pipes)
             self._store.save(layout)
 
     def simulate(self, request: SimulationRequest) -> SimulationOutcome:
