@@ -1200,7 +1200,10 @@ async function runEvent(request) {
       renderReport(outcome);
     } else if (!analysis) {
       state.alert = null;
-      state.markers = { truth: soundSource(outcome), estimate: null, calm: true, tapId: outcome.scenario.tap_id };
+      // Nobody heard it. The ring shows where it happened: an unheard leak keeps it until the leak is repaired,
+      // anything else fades like a false alarm.
+      state.markers = { truth: soundSource(outcome), estimate: null, calm: true, eventId: outcome.event_id, tapId: outcome.scenario.tap_id, causedIds: outcome.caused_leak_ids ?? [] };
+      if (outcome.scenario.event_type !== "leak") fadeEventMarkers(outcome.event_id);
       draw();
       renderReport(outcome);
     } else {
@@ -1222,7 +1225,8 @@ async function runEvent(request) {
         causedIds: outcome.caused_leak_ids ?? [], // pipes an earthquake cracked
       };
       if (state.repairedIds.has(outcome.event_id)) clearEventMarkers(); // repaired while the AI was still working
-      else if (outcome.scenario.event_type !== "leak" && !outcome.caused_leak_ids?.length) fadeEventMarkers(outcome.event_id);
+      // A false alarm's markers fade. So do an earthquake's: the pipes it cracked keep their own leak markers.
+      else if (outcome.scenario.event_type !== "leak") fadeEventMarkers(outcome.event_id);
       setNetwork(await api("/api/network")); // pick up sensors flagged as faulty
       renderReport(outcome);
       loadSummary(outcome);
