@@ -69,6 +69,7 @@ class TrainingDataGenerator:
         )
 
     def _random_sensors(self) -> list[SensorPlacement]:
+        """Two sensors at the ends of a random 5-60 m pipe, sometimes with a third in between."""
         length = float(self._rng.uniform(5.0, 60.0))
         positions = [0.0, length]
         if self._rng.random() < 0.3:
@@ -76,6 +77,7 @@ class TrainingDataGenerator:
         return [SensorPlacement(sensor_id=f"s{j}", position_m=p) for j, p in enumerate(positions)]
 
     def _random_scenario(self, kind: LeakKind, sensors: list[SensorPlacement]) -> ScenarioSpec:
+        """A random scenario of this kind: position, intensity, noise source, building noise, sometimes a fault."""
         position = float(self._rng.uniform(0.0, sensors[-1].position_m))
         faulty_id: str | None = None
         fault: FaultKind | None = None
@@ -106,6 +108,7 @@ class TrainingDataGenerator:
         )
 
     def _random_building_noise(self) -> dict[str, Any]:
+        """Random pump/traffic/aircon background (as ScenarioSpec fields) for some of the examples, else nothing."""
         if self._rng.random() >= self.BUILDING_NOISE_PROBABILITY:
             return {}
         chosen = tuple(source for source in BuildingNoise if self._rng.random() < 0.5)

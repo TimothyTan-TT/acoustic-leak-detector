@@ -134,6 +134,7 @@ class RecordingGateway:
         return started
 
     def _retrain(self) -> None:
+        """Background task: retrain on simulated sound plus every saved recording and record success or failure."""
         started = self.status()
         try:
             report = self._analyzer.retrain(self._store.load_all(), n_events=self._n_training_events)
@@ -161,9 +162,11 @@ class RecordingGateway:
 
     @staticmethod
     def _start_thread(task: Callable[[], None]) -> None:
+        """Run a task on a daemon thread (replaced in tests to run synchronously)."""
         threading.Thread(target=task, name="leak-retrain", daemon=True).start()
 
     def _view(self, result: AnalysisResult, clip: AudioClip, sensor_id: str) -> AcousticAnalysis:
+        """Turn an analysis of a recording into the dashboard's AcousticAnalysis, with waveform and spectrum."""
         samples = clip.samples.tolist()
         window = samples[: int(clip.sample_rate_hz * self.WAVEFORM_WINDOW_S)]
         step = max(1, len(window) // self.WAVEFORM_POINTS)

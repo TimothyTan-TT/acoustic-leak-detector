@@ -26,6 +26,7 @@ class BackgroundNoiseMixer:
         self._rng = np.random.default_rng(seed)
 
     def mix(self, samples: list[float], sources: tuple[BackgroundNoise, ...]) -> list[float]:
+        """Add the chosen building noise sources to a waveform, clipped to -1..1; unchanged when none are chosen."""
         if not sources:
             return samples
         out = np.asarray(samples, dtype=np.float64)
@@ -34,6 +35,7 @@ class BackgroundNoiseMixer:
         return [float(v) for v in np.clip(out, -1.0, 1.0)]
 
     def _unit(self, source: BackgroundNoise, n: int) -> FloatArray:
+        """One noise source (pump, traffic or aircon) at roughly unit level."""
         t = np.arange(n) / self._fs
         if source is BackgroundNoise.PUMP:
             f0 = self._rng.uniform(24.0, 30.0)
@@ -48,5 +50,6 @@ class BackgroundNoiseMixer:
         return np.asarray(x / (float(np.std(x)) + 1e-12), dtype=np.float64)
 
     def _low_noise(self, n: int, cutoff_hz: float) -> FloatArray:
+        """Low-pass filtered white noise."""
         sos = signal.butter(4, cutoff_hz, btype="low", fs=self._fs, output="sos")
         return np.asarray(signal.sosfilt(sos, self._rng.normal(0.0, 1.0, n)), dtype=np.float64)

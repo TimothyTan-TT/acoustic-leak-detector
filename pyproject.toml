@@ -41,11 +41,13 @@ target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "B", "UP", "SIM", "RUF", "PL", "PT", "C4", "RET"]
-ignore = ["PLR0913", "PLR2004"]
+select = ["E", "F", "W", "I", "N", "B", "UP", "SIM", "RUF", "PL", "PT", "C4", "RET", "D1"]
+# D1: every class, method and function has a docstring. One class per file, so the class docstring
+# describes the module, and __init__ arguments are described in the class docstring.
+ignore = ["PLR0913", "PLR2004", "D100", "D104", "D107"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["PLR2004", "S101"]
+"tests/**" = ["PLR2004", "S101", "D1"]
 
 [tool.mypy]
 python_version = "3.12"

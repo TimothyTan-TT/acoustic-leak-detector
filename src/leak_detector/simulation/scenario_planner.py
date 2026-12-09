@@ -43,6 +43,7 @@ class ScenarioPlanner:
         self._rng = rng or random.Random()
 
     def plan(self, request: SimulationRequest, network: PipeNetwork) -> ScenarioPlan:
+        """Fill in every detail the request left open (type, place, intensity, fault) at random."""
         event_type = request.event_type or self._random_event_type(request, network)
         if event_type is EventType.PUMP_FAILURE:
             return self._pump_failure(request, network)
@@ -80,6 +81,7 @@ class ScenarioPlanner:
         return cracks
 
     def _tap_for(self, request: SimulationRequest, event_type: EventType, network: PipeNetwork) -> str | None:
+        """The tap the event happens at: the requested one, or (for some random leaks) a random tap."""
         if request.tap_id is not None:
             network.tap(request.tap_id)  # raises KeyError for an unknown tap
             return request.tap_id
@@ -90,11 +92,13 @@ class ScenarioPlanner:
 
     @staticmethod
     def _tap_location(tap_id: str, network: PipeNetwork) -> PipeLocation:
+        """The point on its pipe where a tap sits."""
         tap = network.tap(tap_id)
         pipe = network.pipe(tap.pipe_id)
         return PipeLocation(pipe_id=pipe.pipe_id, offset_m=round(tap.position_fraction * pipe.length_m, 2))
 
     def _random_event_type(self, request: SimulationRequest, network: PipeNetwork) -> EventType:
+        """A weighted random event type; pump failures only when a pump runs and nothing was placed by hand."""
         # A pump can only fail if one is running, and not when the operator picked a pipe, tap or sensor.
         placed = any(v is not None for v in (request.pipe_id, request.tap_id, request.position_fraction))
         pump_ok = network.duty_pump_id is not None and not placed and request.faulty_sensor_id is None
@@ -102,6 +106,7 @@ class ScenarioPlanner:
         return self._rng.choices(types, weights=[self.EVENT_WEIGHTS[t] for t in types])[0]
 
     def _pump_failure(self, request: SimulationRequest, network: PipeNetwork) -> ScenarioPlan:
+        """Plan a pump failure: the requested pump or a random running one, located on its connecting pipe."""
         running = network.running_pump_ids  # with several pump sets, any running pump can fail
         pump_id = request.pump_id or (self._rng.choice(running) if running else None)
         if pump_id is None:
@@ -121,6 +126,7 @@ class ScenarioPlanner:
         )
 
     def _location(self, request: SimulationRequest, network: PipeNetwork) -> PipeLocation:
+        """The requested point, or a random one on a pipe chosen in proportion to length."""
         if request.pipe_id is not None:
             pipe = network.pipe(request.pipe_id)
         else:
@@ -132,6 +138,7 @@ class ScenarioPlanner:
         return PipeLocation(pipe_id=pipe.pipe_id, offset_m=round(fraction * pipe.length_m, 2))
 
     def _intensity(self, event_type: EventType, requested: float | None) -> float:
+        """The requested intensity, or a random one in the range for this kind of event."""
         if event_type is EventType.SENSOR_FAULT:
             return 0.0
         if requested is not None:
@@ -145,6 +152,7 @@ class ScenarioPlanner:
         return round(self._rng.uniform(low, high), 2)
 
     def _sensor_near(self, location: PipeLocation, network: PipeNetwork) -> str:
+        """One of the two sensors that would hear an event here, picked at random."""
         run = network.run_for(location)
         if run is None:
             pipe = network.pipe(location.pipe_id)

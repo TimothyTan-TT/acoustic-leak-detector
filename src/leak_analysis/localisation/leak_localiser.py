@@ -51,6 +51,7 @@ class LeakLocaliser:
         return float(np.clip(position, low, high))
 
     def _filtered(self, reading: SensorReading) -> FloatArray:
+        """The reading band-passed to the leak band, with its DC offset removed."""
         x = np.asarray(reading.samples, dtype=np.float64)
         nyquist = reading.sample_rate_hz / 2
         high = min(self._band_hz[1], nyquist * 0.95)
@@ -58,4 +59,5 @@ class LeakLocaliser:
         return np.asarray(signal.sosfilt(sos, x - x.mean()), dtype=np.float64)
 
     def _band_energy(self, reading: SensorReading) -> float:
+        """Mean power of the reading in the leak band; used to rank which sensor is closest."""
         return float(np.mean(self._filtered(reading) ** 2))

@@ -1,104 +1,217 @@
-# Acoustic Leak Detector (demo)
+# AI Acoustic Leak Detector (software demo)
 
-Software side of the AI acoustic water leak detector hackathon concept. There is no
-hardware: a simulator plays the part of clamp-on pipe sensors in a small building
+Hidden pipe leaks inside buildings waste treated water and turn into floods, mould and
+structural damage before anyone sees them. This project is the software side of a
+clamp-on acoustic leak detector: a dashboard that shows every pipe sensor in a building,
+an AI that listens to the sound each sensor picks up and decides whether it is a leak, a
+false alarm or a broken sensor, and a simulator that stands in for the hardware.
 
-- **Dashboard** (`src/leak_detector`): FastAPI web app. Sensors are drawn as bulbs
-  joined by pipes. When a sound is detected, the closest sensor blinks red and the
-  second blinks yellow; then the AI verdict appears (leak, false alarm or sensor
-  fault), with confidence, intensity, severity, waveforms and a plain-language summary.
-- **Simulator**: random events (leaks of varying intensity at random pipe positions,
-  fan/tapping/running-water false alarms, sensor faults) or a configured event
-  (type, pipe, position, intensity, optional sensor fault). Click a bulb to take a
-  sensor offline; the next event on that pipe is then heard by the next sensor along.
-- **Conditions and water loss** (merged from a teammate's simulator): click a pipe to
-  place an event, choose copper or uPVC pipe, add pump/traffic/aircon noise, compare the
-  AI with a simple loudness alarm, view octave-band spectra, and watch active leaks lose
-  water (litres and cost at an assumed S$1.50/m³) until you repair them. Pipes without
-  two working sensors show as coverage gaps.
-- **Tabs**: *Building map*, *Water use*, *Sensors* and *Events & AI*. The building clock and
-  every active leak, with how long it has been running, stay in the top bar on all tabs.
-  Each red leak dot also shows its running time; click it to repair, and the AI estimate
-  (dashed outline), the dotted ring at the simulated source and the blinking sensors clear with it.
-- **Tap leaks and extreme noise**: about a third of random leaks happen at a tap (or pick a
-  tap under *Configure*, or just click a tap on the map); the leak is drawn on the tap. Every
-  tap is labelled with its unit (`#02-05` = level 2, unit 5), as in the Tap list and reports. *Thunderstorm*, *Lightning* and
-  *Earthquake* events are loud, reach every sensor at once through the structure, and should
-  be judged false alarms; a strong earthquake (intensity 0.6+) also cracks one or two pipes.
-- **Risers and pumps**: the default building is a 4-storey block with two risers (wings A and B)
-  fed from a pump header, and a duty/standby pump pair, as is usual in Singapore blocks. Click a
-  pump to swap which one runs; water flow and floor pressures follow the duty pump. Pumps piped
-  to the same header form a *pump set* that runs one duty pump; a building can have several sets
-  (zones), each with its own duty and standby.
-- **Alerts and pump failures**: the top bar shows sensor faults, offline sensors, low battery
-  (below 20%) and weak signal (below -85 dBm) on every tab, with a count on the *Sensors* tab.
-  A *Pump failure* event (in random and auto events, about 1 in 25, or under *Configure*) breaks
-  the running pump: the standby pump takes over and an alert fires; if no working pump is left
-  the building has no water (0 bar, no flow). With several pump sets (zones), any running pump can fail; a zone
-  whose pumps have all failed gets no water (its taps run dry) while the others carry on. Click a failed pump (✕) to
-  repair it.
-- **Controls**: click the building clock to set any time of day (flow history and the night-flow
-  check restart from there). *Reset totals* zeroes water lost, cost and the leak heatmap while
-  leaks keep running; *Clear log* empties the event log. On the *Sensors* tab, set any
-  sensor's battery, signal and state (listening, offline, fault) by hand, or put it back to automatic.
-  *Replace battery* (on the Sensors tab, on each low-battery row, and next to the top-bar *Low
-  battery* alert) puts in a fresh battery at 100%.
-- **Live view**: animated water flows along the pipes from the pump, faster and brighter
-  on the path feeding each active leak. A leak history heatmap shades pipes by how many
-  leaks they have had. A simulated live feed (`/api/telemetry`) streams every second:
-  supply vs metered flow over the last three building hours (the gap is water lost),
-  per-sensor leak-band level and leak probability, and sensor health (battery, signal,
-  last heard, faults). The feed is made up by `TelemetrySimulator`; there is no hardware.
-- **Night-flow check**: the feed runs a building clock (opens at 21:00; 1 s = 1 building
-  minute) with near-zero demand overnight. Between 2 and 4 AM, if supply flow never drops
-  below 0.4 L/min, the check reports a probable leak, the same minimum-night-flow idea
-  utilities use on district meters.
-- **Taps**: tap outlets are part of the building layout (`taps`: id, label, pipe and position
-  along it). Click a tap to turn it on or off; taps you have not touched open and close to
-  match metered use, and *Taps back to automatic* hands them all back. In the editor, *Add
-  tap* puts one on a pipe, drag a tap to move it, and Delete removes it. Layouts saved
-  before taps existed get two taps on each branch pipe.
-- **Water use**: every tap runs on its own, minute by minute, following a daily demand profile:
-  near zero overnight, a morning rush (showers) and a bigger evening one, steady daytime use.
-  Each household uses a little more or less than average and draws a different flow each time
-  (3 to 9 L/min). The *Water use* card picks a pattern (weekday, weekend, quiet) or sets usage
-  level, peak times and peak height by hand, and previews the expected use for each hour.
-- **Pipe materials**: each pipe is copper or uPVC (layout field `material`, default copper;
-  the generated block uses copper risers and uPVC branches). The map colours pipes by
-  material, the editor sets it per pipe, and simulations use the pipe's own material
-  unless you override it under *Pipe material*.
-- **Building editor**: click *Edit building* to move, add and delete sensors and pipes,
-  rename them and set pipe lengths, generate a riser-and-branches block (floors, storey
-  height, branch lengths, risers 1-3, pumps 1-3), or copy/paste the layout as JSON. *Floor tools*
-  copy a whole floor (sensors, pipes, taps) any number of times, renumbering ids and units and
-  joining the risers, and *Add riser* adds a wing with its base node, branches and units, a set gap (editable) to the right of the last
-  wing or to the left of the first (the building shifts right to make room). A new riser is fed from the existing pump
-  header; tick *Own pumps* to give it a separate zone with its own header and duty/standby pair.
-  *Add pump* places a header with a duty/standby pair (or, if a header exists, adds a standby pump to it); select a
-  pump to set it on standby (each pump set always runs exactly one pump). Dragging a sensor leaves the taps on its
-  pipes where they are, and a sensor can't be dropped on top of another. Floor and riser tools refuse a change that
-  would pass the building limits (200 sensors, 400 pipes, 800 taps, 4000 px drawing) and leave the draft as it was.
-  Save warns once if part of the building isn't piped to any pump. *Snap* (on by default) lines dragged
-  sensors up with other sensors, else a 10 px grid, and moves taps in 5% steps; hold Alt to place freely. Quick adds: *+ Floor on top* /
-  *− Top floor*; the sensor tool dropped on a pipe splits it (taps stay put), and on an empty
-  spot pipes the new sensor to the nearest one; new sensors and taps are named after their
-  floor and unit; a selected pipe can *Spread evenly* N taps, and *Add taps to branches
-  without any* fills every empty branch. Saved layouts persist to
-  `LEAK_DETECTOR_LAYOUT_PATH` (default `~/.config/leak_detector/layout.json`).
-- **Recordings**: upload a WAV file (any sample rate, mono or stereo, up to 20 MB and
-  30 s used) to get the same AI verdict, spectrum, waveform and summary as a simulated
-  event. Or label it (small or large leak with an intensity, background noise, or no
-  leak) and press *Retrain AI*: the model retrains in the background on simulated sound
-  plus every saved recording and is swapped in when done. Each 1 s slice of a real
-  recording weighs 5x a simulated event, and simulated events count half as much once
-  50 recordings are saved. With 8 or more recordings, a quarter are held back to report
-  accuracy on real sound. Recordings are kept in `LEAK_ANALYSIS_RECORDINGS_DIR`
-  (default `~/.local/share/leak_analysis/recordings`) and `leak-analysis-train` uses
-  them too (`--simulated-only` to skip). Python app only; the browser demo hides it.
-- **AI analysis** (`src/leak_analysis`): waveform synthesis, a sound classifier
-  trained on synthetic clips (including pump, traffic and aircon noise, and pipes from
-  copper to uPVC), cross-correlation localisation, intensity and severity,
-  and a summary written by Claude when `ANTHROPIC_API_KEY` is set (template otherwise).
+**Try it without installing anything:** [browser demo](https://claude.ai/artifact/9gLEpjL9jwG136Nke3pDdK).
+It runs the same dashboard against an in-browser copy of the backend rules. Its "AI" is a
+small rule-based stand-in for the trained model, it writes template summaries, and it has
+no recording upload; run the Python app for the real classifier.
+
+There is no hardware in this repository. Every sensor reading is simulated, and the model
+is trained on simulated sound (see [What the AI can and can't do](#what-the-ai-can-and-cant-do)).
+
+## Contents
+
+- [What it does](#what-it-does)
+- [What the AI can and can't do](#what-the-ai-can-and-cant-do)
+- [How it answers the brief](#how-it-answers-the-brief)
+- [Architecture](#architecture)
+- [Run it](#run-it)
+- [Develop](#develop) and [CI/CD](#cicd)
+- [API](#api)
+- [Assumptions](#assumptions-guesses-to-revisit)
+
+## What it does
+
+### The map and the alert sequence
+
+Sensors are drawn as bulbs joined by the building's pipes. When a sound is detected the
+closest sensor blinks **red** and the second closest **yellow**; after a short pause the AI's
+verdict appears: leak, false alarm or sensor fault, with confidence, intensity, severity,
+the estimated position (a dashed yellow "AI estimate" diamond), both waveforms, an
+octave-band spectrum and a plain-language summary with a work order number. A red dot with
+drips marks each active leak along with how long it has been running; click it to repair.
+A white dotted ring shows where the simulated sound really came from, so you can see how
+far off the AI's estimate was.
+
+The dashboard has four tabs: **Building map**, **Water use**, **Sensors** and **Events & AI**.
+The top bar stays visible on all of them, with the building clock, every active leak and
+its running time, and alerts for faults, offline sensors, low battery, weak signal and
+failed pumps (each with a one-click fix where there is one). A quick start guide opens on
+the first visit, and a collapsible Map key explains every symbol.
+
+### Simulation
+
+- **Random events**: leaks at random points (about a third at a tap) with random intensity,
+  false alarms (fan, tapping, running water, and loud *Thunderstorm*, *Lightning* and
+  *Earthquake* events that reach every sensor at once), sensor faults (flat line, detached,
+  spikes) and pump failures. Tick *Auto* for a steady stream.
+- **Configured events**: choose the event type, pipe or tap, position, intensity and an
+  optional sensor fault, or simply click a pipe or tap on the map to put an event there.
+- **Conditions**: copper or uPVC pipe, pump/traffic/aircon background noise, and a naive
+  loudness alarm shown next to the AI so you can compare them.
+- **Water loss**: each active leak loses water (litres and cost at an assumed S$1.50/m³)
+  until repaired. *Reset totals* zeroes the counters; a leak history heatmap shades pipes by
+  how many leaks they have had.
+- **Coverage**: click a bulb to take a sensor offline. The next event on that pipe is heard
+  by the next working sensor along. Pipes without two working sensors show as coverage
+  gaps, and an event there goes unheard.
+- **Earthquakes** of intensity 0.6 or more crack one or two pipes, which then leak.
+
+### Live feed (simulated telemetry)
+
+Every second the dashboard reads a made-up live feed (`/api/telemetry`, generated by
+`TelemetrySimulator`): per-sensor leak-band level and leak probability, battery, radio
+signal and "last heard", and supply vs metered flow over the last three building hours
+(the gap is water lost). Animated water flows from the duty pump along the pipes, faster
+on the path feeding each leak. The building clock runs one building minute per real second
+from 21:00, and can be set to any time.
+
+- **Night-flow check**: between 2 and 4 AM, if supply flow never drops below 0.4 L/min,
+  the check reports a probable leak. This is the minimum-night-flow method utilities use on
+  district meters, and it still works when acoustic sensors are down.
+- **Water use**: every tap opens and closes on its own following a daily demand profile
+  (night lull, morning and evening peaks). Pick a weekday, weekend or quiet pattern, or set
+  usage, peak times and peak height by hand. Click a tap to force it on or off.
+- **Sensor health**: on the *Sensors* tab, set any sensor's battery, signal and state by
+  hand, *Replace battery* or *Fix signal*. A sensor at 0% battery hears nothing, like an
+  offline one.
+- **Pumps**: the default building has a duty/standby pump pair. Click a pump to swap which
+  one runs. A *Pump failure* breaks the running pump: the standby takes over, or, if none is
+  left, the floors it feeds lose water (and their leaks stop losing water). Click a failed
+  pump to repair it.
+
+### Building editor
+
+Click *Edit building* to change the building. You can:
+
+- move, add, rename and delete sensors, pipes and taps; set pipe lengths and materials;
+- start from a **preset** (small block, mid-rise block, tower with two pump zones, or *Reset to
+  default*) or generate a block from floors, storey height, branch lengths, risers and pumps;
+- use **floor tools** (copy a floor N times, add or remove the top floor) and **riser tools**
+  (add a wing left or right, optionally with its own pumps as a separate zone);
+- **add pumps** (a header with a duty/standby pair, or one more standby in an existing set);
+- place **taps** one at a time, spread N taps evenly on a pipe, fill every empty branch, or
+  set every branch to the same count. Units are renumbered left to right (`#02-05` is
+  level 2, unit 5);
+- turn on **snap** to line sensors up with each other (hold Alt to place freely), and
+  copy or paste the layout as JSON.
+
+The editor refuses changes past the building limits (200 sensors, 400 pipes, 800 taps)
+and warns once if part of the building isn't piped to any pump. Active leaks follow their
+pipe or tap when the layout changes. Layouts are saved to `LEAK_DETECTOR_LAYOUT_PATH`
+(default `~/.config/leak_detector/layout.json`).
+
+### Recordings and retraining (Python app only)
+
+Upload a WAV file (any sample rate, mono or stereo, up to 20 MB, first 30 s used) to get
+the same verdict, spectrum, waveform and summary as a simulated event. Or label it (small
+or large leak with an intensity, background noise, or no leak) and press *Retrain AI*. The
+model retrains in the background on simulated sound plus every saved recording and is
+swapped in when done. Each 1 s slice of a real recording weighs 5x a simulated event, and
+simulated events count half as much once 50 recordings are saved. With 8 or more
+recordings, a quarter of them are held back to report accuracy on real sound. Recordings
+are kept in `LEAK_ANALYSIS_RECORDINGS_DIR` (default
+`~/.local/share/leak_analysis/recordings`), and `leak-analysis-train` uses them too
+(`--simulated-only` skips them). The analysis warns about files that distort what the
+model hears (8-bit audio, float samples beyond -1..1, rates under 8 kHz, files over 30 s).
+
+## What the AI can and can't do
+
+**How it works** (`src/leak_analysis`): each sensor's sound is turned into 43 features
+(MFCCs, spectral shape, loudness and modulation, and how alike the two sensors sound). A
+random forest classifies the event as *no leak*, *small leak*, *large leak* or *background
+noise*. Sensor faults (flat line, detached, spikes) are caught by separate checks before
+classification, so a broken sensor is reported as a fault and not as a leak. The leak is
+located by cross-correlating the two sensors' signals (the time difference of arrival),
+intensity comes from the leak-band level, and severity from intensity. The summary and
+work order are written by Claude (`claude-opus-5-5`) when `ANTHROPIC_API_KEY` is set, and
+by a template otherwise.
+
+**Be careful with the numbers.** The model is trained only on sound made by the project's
+own simulator (with building noise, copper to uPVC pipes and random attenuation). Its
+validation accuracy on simulated clips is close to 100%, which says nothing about real
+pipes. We checked it against real hydrophone recordings from a public lab dataset
+(Mendeley Data `tbrnp6vrnj`, CC BY 4.0, two test networks, several leak types and flows):
+
+| Trained on | Tested on | Leaks caught | No-leak recordings flagged as leaks |
+| --- | --- | --- | --- |
+| Simulated sound only | All 122 real recordings | 0 of 96 | 1 of 26 |
+| Real recordings from one test network | The other network | 47-48 of 48 | 11 of 12 |
+| Real recordings, same network | An unseen flow / noise condition | balanced accuracy 0.75 (branched) and 0.92 (looped) | |
+
+Real leak sound in that rig is loud and low (roughly 10-250 Hz), while the simulator's
+leaks are a 1-4 kHz hiss, so the simulated-only model misses real leaks completely. Trained
+on real recordings it catches leaks, but only does well on the same pipe network it was
+trained on. **Before this is trusted in a building it needs labelled recordings from that
+building's own sensors**, which the upload and retrain feature is built for. The model
+also hears absolute loudness, so a change of microphone gain shifts its verdicts (in a test
+on simulated files, +20 dB dropped accuracy from about 90% to 54%); labelled recordings
+from the same sensor at the same gain fix that too.
+
+**The Claude summary is untested end to end.** It was developed without an API key, so
+the live call has only been exercised against a fake client in the tests. Without a key
+the template summary is used.
+
+The verification scripts and results are kept outside this repository, in the project's
+`recording-verification` folder.
+
+## How it answers the brief
+
+The hackathon brief asks how AI can make the world more **sustainable, inclusive, safe and
+resilient**. What this demo shows for each, and what is still missing:
+
+| Theme | What the demo does | Gaps |
+| --- | --- | --- |
+| **Sustainable** | Finds leaks early, shows litres and cost lost per leak and in total, and the night-flow check catches slow leaks from meter data alone. Saving water also saves the energy and chemicals used to treat and pump it. | No energy or CO2 figure per litre yet; the water price is an assumption. |
+| **Resilient** | Duty/standby pumps with automatic takeover and zones; every pipe should be heard by two sensors, an event walks past an offline sensor to the next one, and uncovered pipes are shown as gaps. The system watches itself: battery, signal, last heard, faults, with one-click fixes. A flat battery or dead sensor is never shown as "no leak". | Edge-side buffering, heartbeat escalation (offline over 24 h) and automatic maintenance tickets for sensors are in the concept but not built. |
+| **Safe** | Leaks are graded low/medium/high, located on the map and turned into a work order with a plain-language summary; false alarms (fans, tapping, storms, earthquakes) are told apart from leaks so crews aren't sent out for nothing; earthquakes that crack pipes raise new leaks. | No link to flooding, electrical or contamination risk by location (for example a leak above a switch room); the model isn't validated on real sound from a building, so it can't yet be relied on for safety. |
+| **Inclusive** | Runs on free, open tools; the browser demo needs nothing installed; summaries are in plain language for non-specialist building staff; high-contrast text, visible keyboard focus, reduced motion respected, a quick start guide and a map key; the red/yellow sensors are also named in the report, not shown by colour alone. | English only; the map's bulbs and pipes can't be operated by keyboard or screen reader; the "low-cost kit for smaller utilities" case in the concept isn't shown (no bill of materials or cost comparison). |
+
+## Architecture
+
+```text
+src/
+  leak_detector/            dashboard (FastAPI + plain JS/SVG, no build step)
+    domain/                 building model: PipeNetwork, Pipe, Sensor, Tap, BuildingLayout
+    simulation/             ScenarioPlanner turns a request into a fully specified event
+    service/                MonitoringService (use cases), OutcomeFactory, EventHistory,
+                            LeakLedger (water loss), LeakRelocator (leaks follow edits)
+    telemetry/              TelemetrySimulator: live feed, taps, demand, night-flow check
+    analysis/               AnalysisGateway protocol and its LeakAnalysisGateway adapter
+    recordings/             RecordingGateway: WAV upload, labels, background retraining
+    building/               demo building generator and layout persistence
+    api/                    routers, response views and HTTP error translation
+    web/                    index.html, app.js, recordings.js, guide.js, styles.css
+  leak_analysis/            AI engine, usable on its own (see its CLI, leak-analysis-train)
+    simulation/             WaveformSynthesizer, BuildingNoiseMixer
+    features/               SignalFeatureExtractor, MelFilterbank, EventFeatureBuilder
+    model/                  LeakClassifier (random forest), ModelTrainer, datasets
+    localisation/           LeakLocaliser (cross-correlation)
+    diagnostics/            SensorFaultDetector
+    recordings/             WavLoader, ClipSegmenter, RecordingStore
+    summary/                Claude and template SummaryGenerator implementations
+```
+
+Design rules the code follows:
+
+- **One class per file**, named after the file.
+- **Single responsibility**: for example `MonitoringService` coordinates use cases, while
+  `OutcomeFactory` builds event outcomes, `EventHistory` keeps recent events and summaries,
+  `LeakLedger` accounts for water lost and `HttpErrors` maps service errors to HTTP codes.
+- **Dependency inversion**: the dashboard depends on the `AnalysisGateway` protocol, not
+  on the AI package; `LeakAnalysisGateway` adapts `leak_analysis` to it, and tests use a
+  fake. Summaries go through the `SummaryGenerator` protocol (Claude or template).
+- **Open for extension**: new summary writers, gateways or noise sources plug in without
+  changing their callers.
+- **Typed throughout**: `mypy --strict` on all source and tests; pydantic models at the API
+  boundary.
+- **Documented**: every class, method and function has a docstring (enforced by ruff `D1`),
+  and every JavaScript function and class has a JSDoc comment.
 
 ## Run it
 
@@ -170,21 +283,27 @@ docker build -t leak-detector . && docker run -p 8000:8000 -e ANTHROPIC_API_KEY 
 ## Develop
 
 ```bash
+pip install -e ".[dev]"
 ruff check src tests && ruff format --check src tests
 mypy src tests
 pytest --cov
 ```
 
-Conventions: one class per file, typed throughout (`mypy --strict`), pydantic models
-at the API boundary, the dashboard talks to the analysis engine only through the
-`AnalysisGateway` protocol (tests use a fake).
+The browser demo is built from `web/` plus an in-browser engine (`engine.js`) that mirrors
+every API route; those build files are kept with the project files, not in this repository.
+When you add or change an API route, change the engine to match.
 
 ## CI/CD
 
 `.github/workflows/ci.yml` runs on every push and pull request:
-lint + format check, strict type check, tests with coverage (Python 3.12 and 3.13,
-fails under 80%), then builds the Docker image and smoke-tests it. Pushes to `main`
-also publish the image to GitHub Container Registry.
+
+1. **Lint**: ruff (including the docstring rule), ruff format check, and a syntax check of
+   the JavaScript.
+2. **Type check**: `mypy --strict`.
+3. **Tests**: pytest on Python 3.12 and 3.13; fails below 80% coverage (currently about 95%).
+4. **Container**: builds the Docker image, starts it, and smoke-tests `/health`,
+   `/api/network` and a simulated leak.
+5. **Publish**: pushes to `main` publish the image to GitHub Container Registry.
 
 ## API
 
@@ -195,7 +314,7 @@ also publish the image to GitHub Container Registry.
 | POST | `/api/simulations` | Run an event; empty body = random |
 | POST | `/api/events/{id}/summary` | AI summary for an event |
 | GET | `/api/events` | Recent events |
-| GET | `/api/model` | Classifier type and validation accuracy |
+| GET | `/api/model` | Classifier type, validation accuracy and number of real recordings trained on |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
 | PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps in its set on standby |
 | POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |
@@ -218,24 +337,14 @@ also publish the image to GitHub Container Registry.
 
 ## Assumptions (guesses to revisit)
 
-- Demo building: 4 floors, riser with 12 m storeys, 15 m west branch, 18 m + 22 m east branch.
+- Demo building: 4 floors, 2 risers (wings A and B) with a duty/standby pump pair, 12 m of riser per storey,
+  15 m west branch, 18 m + 22 m east branch on each floor.
 - Leak flow is 0.5 to 15 L/min scaled by intensity; the demo clock runs one building minute per second.
 - Any number of leaks can run at once. A leak in a zone with no water supply (its pumps have all failed) loses nothing until the supply returns.
 - A sensor whose battery reaches 0% has no signal and hears nothing, like an offline sensor, until its battery is replaced.
 - uPVC damps sound three times faster than copper; building noise levels are rough guesses.
 - A new pipe drawn in the editor defaults to 1 m per 20 drawing units; set the real length.
 - Each event is heard by the two online sensors that bracket the pipe it happens on.
-- The classifier is trained on the simulator's own synthetic sounds, so demo accuracy
-  is optimistic; it needs real recordings before it means anything in the field.
 - Uploaded recordings are treated as one sensor at the recording's own gain. Very quiet
   recordings can be flagged as a detached sensor and clipped ones as spikes. A phone
-  held against a pipe is not a clamp-on sensor, so real verdicts need labelled real
-  recordings before they can be trusted.
-- The model hears absolute level (loudness is one of its features), so recorder gain
-  matters: in a check on simulated files, accuracy fell from about 90% to 54% when the
-  same files were 20 dB louder. Intensity is mostly loudness, so it is only meaningful
-  for a calibrated sensor. Labelled recordings from the same sensor and gain fix both.
-- The analysis flags files that distort what the model hears: 8-bit files (their
-  rounding noise sounds like a small leak's hiss), float files beyond -1..1, sample
-  rates under 8 kHz, and files longer than 30 s. A recording that is silent or clipped
-  throughout cannot be saved for training, since training would skip all of it.
+  held against a pipe is not a clamp-on sensor.

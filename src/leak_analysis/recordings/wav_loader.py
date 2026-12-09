@@ -86,6 +86,7 @@ class WavLoader:
 
     @staticmethod
     def _to_float(raw: NDArray[np.generic]) -> NDArray[np.float64]:
+        """Scale integer or float WAV samples to floats in -1..1."""
         if raw.dtype == np.uint8:
             return (np.asarray(raw, dtype=np.float64) - 128.0) / 128.0
         if np.issubdtype(raw.dtype, np.integer):
@@ -95,6 +96,7 @@ class WavLoader:
         raise ValueError(f"unsupported WAV sample format {raw.dtype}")
 
     def _resample(self, x: NDArray[np.float64], rate: int) -> NDArray[np.float64]:
+        """Resample to the analysis rate: polyphase for ordinary rates, FFT resampling for odd ones."""
         if rate == self._sample_rate_hz:
             return x
         divisor = math.gcd(rate, self._sample_rate_hz)

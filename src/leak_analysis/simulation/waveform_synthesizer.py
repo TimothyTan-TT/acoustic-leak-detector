@@ -106,15 +106,18 @@ class WaveformSynthesizer:
         return SensorEvent(event_id=event_id, pipe_id=pipe_id, readings=readings)
 
     def _max_delay_samples(self, scenario: ScenarioSpec, sensors: list[SensorPlacement]) -> int:
+        """Travel time, in samples, from the source to the furthest sensor (0 when there is no source)."""
         if scenario.source_position_m is None:
             return 0
         furthest = max(abs(s.position_m - scenario.source_position_m) for s in sensors)
         return self._delay_samples(furthest)
 
     def _delay_samples(self, distance_m: float) -> int:
+        """Travel time along the pipe, in samples, for a distance in metres."""
         return round(distance_m / self._wave_speed_m_s * self._sample_rate_hz)
 
     def _propagate(self, source: FloatArray, distance_m: float, max_delay: int) -> FloatArray:
+        """What a sensor ``distance_m`` from the source hears: delayed, attenuated, with random coupling."""
         delay = self._delay_samples(distance_m)
         start = max_delay - delay
         coupling = self._rng.uniform(0.8, 1.2)
@@ -122,6 +125,7 @@ class WaveformSynthesizer:
         return gain * source[start : start + self._n_samples]
 
     def _ambient(self) -> FloatArray:
+        """Quiet low-frequency background hiss that every sensor hears."""
         white = self._rng.normal(0.0, 1.0, self._n_samples)
         b, a = signal.butter(2, 1500, btype="low", fs=self._sample_rate_hz)
         pinkish = signal.lfilter(b, a, white)
@@ -130,6 +134,7 @@ class WaveformSynthesizer:
         return np.asarray(pinkish * scale, dtype=np.float64)
 
     def _building_hum(self) -> FloatArray:
+        """Faint mains hum about a third of the time, else silence."""
         # Assumption: about a third of the time, faint plant-room hum is present
         # everywhere, so the model cannot treat any tone as a non-leak cue.
         if self._rng.random() >= 0.3:
@@ -139,6 +144,7 @@ class WaveformSynthesizer:
         return self._rng.uniform(0.002, 0.008) * np.sin(2 * np.pi * mains * t)
 
     def _source_signal(self, scenario: ScenarioSpec, length: int) -> FloatArray | None:
+        """The sound at the source for this scenario kind, or None when there is nothing to hear."""
         match scenario.kind:
             case LeakKind.NO_LEAK:
                 return None
@@ -149,14 +155,16 @@ class WaveformSynthesizer:
                 return self._noise(scenario.noise_source, scenario.intensity, length)
 
     def _band_noise(self, low_hz: float, high_hz: float, length: int) -> FloatArray:
+        """Band-limited white noise normalised to unit standard deviation."""
         white = self._rng.normal(0.0, 1.0, length)
         sos = signal.butter(4, [low_hz, high_hz], btype="band", fs=self._sample_rate_hz, output="sos")
         band = signal.sosfilt(sos, white)
         return np.asarray(band / (float(np.std(band)) + 1e-12), dtype=np.float64)
 
     def _leak(self, kind: LeakKind, intensity: float, length: int) -> FloatArray:
+        """Leak sound: a high hiss for a small leak, a broader roar with low rumble for a large one."""
         # Assumption: small leaks are a higher-pitched hiss, large leaks a broader,
-        # lower-pitched roar with more turbulent low-frequency energy.
+        # lower-pitched roar with more turbulent low-frequency energy. Louder with intensity.
         amplitude = 0.02 + 0.15 * intensity
         if kind is LeakKind.SMALL_LEAK:
             centre = self._rng.uniform(1300.0, 2500.0)
@@ -168,6 +176,7 @@ class WaveformSynthesizer:
         return amplitude * (0.8 * hiss + 0.5 * rumble)
 
     def _noise(self, source: NoiseSource, intensity: float, length: int) -> FloatArray:
+        """Sound of a non-leak source (fan, tapping, running water and so on) that could be mistaken for a leak."""
         amplitude = 0.02 + 0.15 * max(intensity, 0.1)
         t = np.arange(length) / self._sample_rate_hz
         match source:
@@ -230,6 +239,7 @@ class WaveformSynthesizer:
         return np.asarray(out / (float(np.max(np.abs(out))) + 1e-12) * peak, dtype=np.float64)
 
     def _apply_fault(self, samples: FloatArray, fault: FaultKind) -> FloatArray:
+        """What a broken sensor sends instead: a flat line, detached-sensor noise, or the signal with spikes."""
         match fault:
             case FaultKind.FLAT_LINE:
                 return np.full_like(samples, self._rng.uniform(-0.01, 0.01))

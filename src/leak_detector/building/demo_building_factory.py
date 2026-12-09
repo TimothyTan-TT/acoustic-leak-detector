@@ -25,9 +25,11 @@ class DemoBuildingFactory:
     _PUMP_PIPE_M = 2.0
 
     def create(self, parameters: LayoutParameters | None = None) -> PipeNetwork:
+        """A ready-to-use network for the generated building."""
         return PipeNetwork.from_layout(self.create_layout(parameters))
 
     def create_layout(self, parameters: LayoutParameters | None = None) -> BuildingLayout:
+        """Generate a riser-and-branches block (with pumps and taps) from the parameters, or the default building."""
         p = parameters or LayoutParameters()
         if p.risers == 1:
             sensors, pipes = self._single_riser(p)
@@ -42,15 +44,18 @@ class DemoBuildingFactory:
 
     @staticmethod
     def _name(p: LayoutParameters) -> str:
+        """Human-readable building name, e.g. "4-storey block, 2 risers"."""
         risers = "" if p.risers == 1 else f", {p.risers} risers"
         pumps = "" if p.pumps == 1 else f", {p.pumps} pumps"
         return f"{p.floors}-storey block{risers}{pumps}"
 
     @staticmethod
     def _is_riser(pipe: PipeSpec) -> bool:
+        """True for vertical supply pipes (risers, pump connections, headers), which get the riser material."""
         return "RISER" in pipe.pipe_id or "PUMP" in pipe.pipe_id or "HDR" in pipe.pipe_id
 
     def _single_riser(self, p: LayoutParameters) -> tuple[list[SensorSpec], list[PipeSpec]]:
+        """Sensors and pipes for a block with one riser fed straight from the pump room."""
         base_y = self._TOP_Y + p.floors * self._STOREY_DY
         sensors = [SensorSpec(sensor_id="PUMP", label="Pump room", x=self._RISER_X, y=base_y, kind=SensorKind.PUMP)]
         pipes: list[PipeSpec] = []
@@ -77,6 +82,7 @@ class DemoBuildingFactory:
         return sensors, pipes
 
     def _wings(self, p: LayoutParameters) -> tuple[list[SensorSpec], list[PipeSpec]]:
+        """Sensors and pipes for a block with several risers (wings) fed from a shared pump header."""
         base_y = self._TOP_Y + p.floors * self._STOREY_DY
         wing_xs = [self._FIRST_WING_X + i * self._WING_DX for i in range(p.risers)]
         header_x = (wing_xs[0] + wing_xs[-1]) / 2
@@ -118,8 +124,10 @@ class DemoBuildingFactory:
 
     @staticmethod
     def _pump(sensor_id: str, label: str, x: float, y: float, *, standby: bool = True) -> SensorSpec:
+        """A pump node, on standby unless told otherwise."""
         return SensorSpec(sensor_id=sensor_id, label=label, x=x, y=y, kind=SensorKind.PUMP, standby=standby)
 
     @staticmethod
     def _pipe(pipe_id: str, label: str, ends: tuple[str, str], length_m: float) -> PipeSpec:
+        """A pipe spec joining two sensors."""
         return PipeSpec(pipe_id=pipe_id, label=label, start_sensor_id=ends[0], end_sensor_id=ends[1], length_m=length_m)

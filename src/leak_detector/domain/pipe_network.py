@@ -51,6 +51,7 @@ class PipeNetwork:
 
     @classmethod
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
+        """Build a network from a saved layout, placing default taps if it has none and one duty pump per set."""
         taps = layout.taps if layout.taps is not None else DefaultTapPlacer().place(layout.sensors, layout.pipes)
         network = cls(
             (Sensor(s.sensor_id, s.label, s.x, s.y, s.kind) for s in layout.sensors),
@@ -83,9 +84,11 @@ class PipeNetwork:
 
     @property
     def pumps(self) -> list[Sensor]:
+        """Every pump node."""
         return [s for s in self._sensors.values() if s.kind is SensorKind.PUMP]
 
     def is_standby(self, sensor_id: str) -> bool:
+        """True if this pump is on standby rather than running."""
         return sensor_id in self._standby
 
     def set_duty_pump(self, sensor_id: str) -> None:
@@ -103,6 +106,7 @@ class PipeNetwork:
         """
 
         def neighbours(node: str) -> set[str]:
+            """Sensors one pipe away from ``node``."""
             return {
                 p.end_sensor_id if p.start_sensor_id == node else p.start_sensor_id
                 for p in self._pipes.values()
@@ -115,10 +119,12 @@ class PipeNetwork:
         return {sensor_id} | ((near | shared) & pumps)
 
     def is_failed(self, sensor_id: str) -> bool:
+        """True if this pump has failed and not been repaired."""
         return sensor_id in self._failed
 
     @property
     def failed_pump_ids(self) -> set[str]:
+        """Ids of every failed pump."""
         return set(self._failed)
 
     @property
@@ -186,10 +192,12 @@ class PipeNetwork:
             self._standby.discard(sensor_id)
 
     def _require_pump(self, sensor_id: str) -> None:
+        """Raise ValueError unless the sensor is a pump (KeyError if it doesn't exist)."""
         if self.sensor(sensor_id).kind is not SensorKind.PUMP:
             raise ValueError(f"{sensor_id} is not a pump")
 
     def to_layout(self, name: str) -> BuildingLayout:
+        """The network as a saveable layout, including which pumps are on standby."""
         return BuildingLayout(
             name=name,
             sensors=[
@@ -233,47 +241,57 @@ class PipeNetwork:
 
     @property
     def taps(self) -> list[Tap]:
+        """Every tap."""
         return list(self._taps.values())
 
     def tap(self, tap_id: str) -> Tap:
+        """The tap with this id; KeyError if unknown."""
         try:
             return self._taps[tap_id]
         except KeyError as error:
             raise KeyError(f"Unknown tap {tap_id}") from error
 
     def tap_state(self, tap_id: str) -> TapState:
+        """Whether a tap is forced on, off, or left automatic."""
         return self._tap_state[tap_id]
 
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
+        """Force a tap on or off, or hand it back to automatic; KeyError if unknown."""
         if tap_id not in self._taps:
             raise KeyError(tap_id)
         self._tap_state[tap_id] = state
 
     @property
     def sensors(self) -> list[Sensor]:
+        """Every sensor and pump node."""
         return list(self._sensors.values())
 
     @property
     def pipes(self) -> list[Pipe]:
+        """Every pipe."""
         return list(self._pipes.values())
 
     def sensor(self, sensor_id: str) -> Sensor:
+        """The sensor with this id; KeyError if unknown."""
         try:
             return self._sensors[sensor_id]
         except KeyError as error:
             raise KeyError(f"Unknown sensor {sensor_id}") from error
 
     def pipe(self, pipe_id: str) -> Pipe:
+        """The pipe with this id; KeyError if unknown."""
         try:
             return self._pipes[pipe_id]
         except KeyError as error:
             raise KeyError(f"Unknown pipe {pipe_id}") from error
 
     def status(self, sensor_id: str) -> SensorStatus:
+        """A sensor's status (ok, offline or fault); KeyError if unknown."""
         self.sensor(sensor_id)
         return self._status[sensor_id]
 
     def set_status(self, sensor_id: str, status: SensorStatus) -> None:
+        """Set a sensor's status; KeyError if unknown."""
         self.sensor(sensor_id)
         self._status[sensor_id] = status
 
@@ -282,6 +300,7 @@ class PipeNetwork:
         self._flat = set(sensor_ids) & set(self._sensors)
 
     def has_flat_battery(self, sensor_id: str) -> bool:
+        """True if the sensor's battery is flat, so it hears nothing."""
         return sensor_id in self._flat
 
     def is_listening(self, sensor_id: str) -> bool:

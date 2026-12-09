@@ -1,8 +1,6 @@
 import random
 import threading
 import uuid
-from collections import OrderedDict
-from datetime import UTC, datetime
 
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
@@ -13,10 +11,11 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
+from leak_detector.service.event_history import EventHistory
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
 from leak_detector.service.leak_relocator import LeakRelocator
-from leak_detector.service.pump_failure import PumpFailure
+from leak_detector.service.outcome_factory import OutcomeFactory
 from leak_detector.service.simulation_outcome import SimulationOutcome
 from leak_detector.service.unknown_event_error import UnknownEventError
 from leak_detector.simulation.event_type import EventType
@@ -54,18 +53,19 @@ class MonitoringService:
         self._store = store or LayoutStore(None)
         self._ledger = ledger or LeakLedger()
         self._telemetry = telemetry or TelemetrySimulator(random.Random())
-        self._work_orders = 0
-        self._history: OrderedDict[str, SimulationOutcome] = OrderedDict()
-        self._summaries: dict[str, EventSummary] = {}
+        self._outcomes = OutcomeFactory(gateway)
+        self._history = EventHistory(self.HISTORY_SIZE)
         self._lock = threading.Lock()
 
     @property
     def network(self) -> PipeNetwork:
+        """The live pipe network, with flat batteries and dry pipes brought up to date."""
         with self._lock:
             self._sync()
             return self._network
 
     def layout(self) -> BuildingLayout:
+        """The current building as a saveable layout."""
         with self._lock:
             return self._network.to_layout(self._layout_name)
 
@@ -89,12 +89,12 @@ class MonitoringService:
             run = self._network.run_for(plan.location)
             event_id = uuid.uuid4().hex[:12]
             if plan.event_type is EventType.PUMP_FAILURE:
-                outcome = self._pump_failure(event_id, plan)
+                outcome = self._outcomes.pump_failure(self._network, event_id, plan)
             elif run is None:
-                outcome = self._unheard(event_id, plan)
+                outcome = self._outcomes.unheard(event_id, plan)
             else:
                 self._check_fault_target(plan, run)
-                outcome = self._analyse(event_id, plan, run)
+                outcome = self._outcomes.analysed(self._network, event_id, plan, run)
             if plan.event_type is EventType.LEAK:
                 self._ledger.add(outcome.event_id, plan.location, plan.intensity, outcome.work_order, plan.tap_id)
             caused = []
@@ -104,10 +104,11 @@ class MonitoringService:
             if caused:
                 outcome = outcome.model_copy(update={"caused_leak_ids": caused})
             self._sync()  # a failed pump can leave part of the building, and its leaks, without water
-            self._remember(outcome)
+            self._history.remember(outcome)
             return outcome
 
     def leaks(self) -> LeakLedgerView:
+        """Active leaks, water lost and leak counts."""
         with self._lock:
             self._sync()
             return self._ledger.view()
@@ -121,6 +122,7 @@ class MonitoringService:
             return snapshot
 
     def demand(self) -> DemandSettings:
+        """Current water-use settings."""
         with self._lock:
             return self._telemetry.demand
 
@@ -133,14 +135,17 @@ class MonitoringService:
             return settings
 
     def repair_leak(self, leak_id: str) -> bool:
+        """Repair one leak; False if no such active leak."""
         with self._lock:
             return self._ledger.repair(leak_id)
 
     def reset_leak_totals(self) -> None:
+        """Zero water lost, cost and leak counts while active leaks keep running."""
         with self._lock:
             self._ledger.reset_totals()
 
     def clock(self) -> ClockSetting:
+        """The building clock's current time of day."""
         with self._lock:
             return ClockSetting(minute_of_day=self._telemetry.clock_minute_of_day)
 
@@ -153,15 +158,17 @@ class MonitoringService:
             return setting
 
     def repair_all_leaks(self) -> int:
+        """Repair every active leak; returns how many were repaired."""
         with self._lock:
             return self._ledger.repair_all()
 
     def summarise(self, event_id: str) -> EventSummary:
         """AI summary for an analysed event. Cached, because it may call an LLM."""
         with self._lock:
-            if event_id in self._summaries:
-                return self._summaries[event_id]
-            outcome = self._history.get(event_id)
+            cached = self._history.summary(event_id)
+            if cached is not None:
+                return cached
+            outcome = self._history.outcome(event_id)
         if outcome is None:
             raise UnknownEventError(event_id)
         if outcome.analysis is None:
@@ -171,54 +178,64 @@ class MonitoringService:
         else:
             summary = self._gateway.summarise(event_id)
         with self._lock:
-            self._summaries[event_id] = summary
+            self._history.keep_summary(summary)
         return summary
 
     def history(self) -> list[SimulationOutcome]:
+        """Recent events, newest first."""
         with self._lock:
-            return list(reversed(self._history.values()))
+            return self._history.newest_first()
 
     def set_sensor_status(self, sensor_id: str, status: SensorStatus) -> None:
+        """Set a sensor online, offline or faulty; KeyError if unknown."""
         with self._lock:
             self._network.set_status(sensor_id, status)
 
     def set_sensor_health(self, sensor_id: str, override: SensorHealthOverride) -> None:
+        """Override a sensor's battery and/or signal; KeyError if unknown."""
         with self._lock:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.set_sensor_health(sensor_id, override)
             self._sync()
 
     def replace_battery(self, sensor_id: str) -> None:
+        """Fit a fresh battery; KeyError if unknown."""
         with self._lock:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.replace_battery(sensor_id)
             self._sync()
 
     def fix_signal(self, sensor_id: str) -> None:
+        """Restore a sensor's radio signal; KeyError if unknown."""
         with self._lock:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.fix_signal(sensor_id)
 
     def clear_sensor_health(self) -> None:
+        """Return every sensor's battery and signal to automatic."""
         with self._lock:
             self._telemetry.clear_sensor_health()
             self._sync()
 
     def set_duty_pump(self, sensor_id: str) -> None:
+        """Run this pump and put the rest of its set on standby."""
         with self._lock:
             self._network.set_duty_pump(sensor_id)
             self._sync()
 
     def repair_pump(self, sensor_id: str) -> None:
+        """Repair a failed pump."""
         with self._lock:
             self._network.repair_pump(sensor_id)
             self._sync()
 
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
+        """Force a tap on or off, or back to automatic."""
         with self._lock:
             self._network.set_tap_state(tap_id, state)
 
     def describe_model(self) -> ModelDescription:
+        """The classifier in use."""
         return self._gateway.describe_model()
 
     def _sync(self) -> None:
@@ -229,72 +246,10 @@ class MonitoringService:
         self._network.set_flat_batteries(self._telemetry.flat_battery_ids())
         self._ledger.set_dry_pipes(self._network.dry_pipe_ids())
 
-    def _analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> SimulationOutcome:
-        analysis = self._gateway.analyse(event_id, plan, run)
-        for fault in analysis.sensor_faults:
-            self._network.set_status(fault.sensor_id, SensorStatus.FAULT)
-        error = None
-        if analysis.estimated_location is not None and plan.event_type is not EventType.SENSOR_FAULT:
-            error = round(abs(run.position_of(analysis.estimated_location) - run.position_of(plan.location)), 2)
-        work_order = None
-        if analysis.is_leak:
-            self._work_orders += 1
-            work_order = f"WO-{100 + self._work_orders}"
-        return SimulationOutcome(
-            event_id=event_id,
-            created_at=datetime.now(UTC),
-            scenario=plan,
-            listening_sensor_ids=[run.start_sensor_id, run.end_sensor_id],
-            analysis=analysis,
-            location_error_m=error,
-            work_order=work_order,
-        )
-
-    def _pump_failure(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:
-        assert plan.pump_id is not None  # the planner always names the pump
-        takeover = self._network.fail_pump(plan.pump_id)
-        if takeover is not None:
-            note = f"Pump {plan.pump_id} failed. Standby pump {takeover} took over, so water supply continues."
-        elif self._network.duty_pump_id is None:
-            note = f"Pump {plan.pump_id} failed and no working pump is left: the building has no water supply."
-        elif self._network.pump_set(plan.pump_id) - {plan.pump_id} <= self._network.failed_pump_ids:
-            note = (
-                f"Pump {plan.pump_id} failed and no other pump in its set works: "
-                "the floors it feeds have no water until it is repaired."
-            )
-        else:
-            note = f"Standby pump {plan.pump_id} failed. The running pump is unaffected, but there is no backup."
-        return SimulationOutcome(
-            event_id=event_id,
-            created_at=datetime.now(UTC),
-            scenario=plan,
-            listening_sensor_ids=[],
-            analysis=None,
-            location_error_m=None,
-            note=note,
-            pump_failure=PumpFailure(failed_pump_id=plan.pump_id, takeover_pump_id=takeover),
-        )
-
-    def _unheard(self, event_id: str, plan: ScenarioPlan) -> SimulationOutcome:
-        return SimulationOutcome(
-            event_id=event_id,
-            created_at=datetime.now(UTC),
-            scenario=plan,
-            listening_sensor_ids=[],
-            analysis=None,
-            location_error_m=None,
-            note="No two online sensors bracket this pipe, so the event went undetected.",
-        )
-
     def _check_fault_target(self, plan: ScenarioPlan, run: PipeRun) -> None:
+        """Refuse a requested sensor fault on a sensor that doesn't listen to the event's pipe."""
         listening = {run.start_sensor_id, run.end_sensor_id}
         if plan.faulty_sensor_id is not None and plan.faulty_sensor_id not in listening:
             raise ValueError(
                 f"Sensor {plan.faulty_sensor_id} does not listen to this pipe; choose one of {sorted(listening)}"
             )
-
-    def _remember(self, outcome: SimulationOutcome) -> None:
-        self._history[outcome.event_id] = outcome
-        while len(self._history) > self.HISTORY_SIZE:
-            evicted, _ = self._history.popitem(last=False)
-            self._summaries.pop(evicted, None)

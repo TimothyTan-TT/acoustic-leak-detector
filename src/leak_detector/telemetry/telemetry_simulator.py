@@ -3,7 +3,6 @@ import random
 import zlib
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from leak_detector.domain.pipe_network import PipeNetwork
@@ -16,16 +15,10 @@ from leak_detector.telemetry.flow_sample import FlowSample
 from leak_detector.telemetry.night_flow_check import NightFlowCheck
 from leak_detector.telemetry.sensor_health_override import SensorHealthOverride
 from leak_detector.telemetry.sensor_reading import SensorHealth, SensorReading
+from leak_detector.telemetry.sensor_state import SensorState
 from leak_detector.telemetry.tap_reading import TapReading
 from leak_detector.telemetry.tap_usage_simulator import TapUsageSimulator
 from leak_detector.telemetry.telemetry_view import TelemetryView
-
-
-@dataclass
-class _SensorState:
-    battery_pct: float
-    signal_dbm: float
-    last_heard: datetime
 
 
 class TelemetrySimulator:
@@ -54,7 +47,7 @@ class TelemetrySimulator:
     def __init__(self, rng: random.Random, clock: Callable[[], datetime] | None = None) -> None:
         self._rng = rng
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._sensors: dict[str, _SensorState] = {}
+        self._sensors: dict[str, SensorState] = {}
         self._flow: deque[FlowSample] = deque(maxlen=self.HISTORY_MINUTES)
         self._minute = 0
         self._started = self._clock()
@@ -73,6 +66,7 @@ class TelemetrySimulator:
         self._backfill()
 
     def snapshot(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> TelemetryView:
+        """Advance the feed to now and return sensor readings, tap use, flow history and the night-flow check."""
         leaks = list(leaks)
         now = self._clock()
         real_taps = [(t.tap_id, network.tap_state(t.tap_id)) for t in network.taps]
@@ -108,6 +102,7 @@ class TelemetrySimulator:
         )
 
     def _tap_readings(self, real_taps: list[tuple[str, TapState]]) -> list[TapReading]:
+        """Latest reading for each real tap; taps added since the last minute read as closed."""
         latest = {reading.tap_id: reading for reading in self._latest_taps}
         # Taps added since the last building minute start closed until the next minute.
         return [latest.get(tap_id, TapReading(tap_id=tap_id, open=False, flow_lpm=0.0)) for tap_id, _ in real_taps]
@@ -119,9 +114,11 @@ class TelemetrySimulator:
 
     @property
     def demand(self) -> DemandSettings:
+        """Current water-use settings."""
         return self._profile.settings
 
     def set_demand(self, settings: DemandSettings) -> None:
+        """Switch to a new water-use pattern from the next minute."""
         self._profile = DemandProfile(settings)
 
     def _expected_by_hour(self) -> list[float]:
@@ -178,6 +175,7 @@ class TelemetrySimulator:
         return {sensor_id for sensor_id in ids if self._battery(sensor_id) <= 0.0}
 
     def _battery(self, sensor_id: str) -> float:
+        """A sensor's battery level: the hand-set value if any, else the simulated one (100% before first read)."""
         override = self._health_overrides.get(sensor_id)
         if override is not None and override.battery_pct is not None:
             return override.battery_pct
@@ -199,13 +197,16 @@ class TelemetrySimulator:
         self._backfill(leak_flow)
 
     def _backfill(self, leak_flow: float = 0.0) -> None:
+        """Fill the flow history window so the chart is never empty."""
         for _ in range(self.HISTORY_MINUTES):
             self._step_flow(leak_flow)
 
     def minute_of_day(self, minute: int) -> int:
+        """Building time of day for an internal minute counter."""
         return (self._clock_start - self.HISTORY_MINUTES + 1 + minute) % self.MINUTES_PER_DAY
 
     def _step_flow(self, leak_flow: float) -> None:
+        """Advance one building minute: tap use (none where dry), supply = use + leaks, and the night-flow check."""
         # Metered use is simply what every tap in the building is drawing this minute.
         minute_of_day = self.minute_of_day(self._minute)
         self._latest_taps = self._tap_usage.step(self._taps, self._profile, minute_of_day)
@@ -229,6 +230,7 @@ class TelemetrySimulator:
         self._minute += 1
 
     def _leak_boosts(self, network: PipeNetwork, leaks: list[ActiveLeak]) -> dict[str, float]:
+        """Extra leak-band level (dB) per sensor from every active leak, fading with distance."""
         boosts: dict[str, float] = {}
         for leak in leaks:
             run = network.run_for(leak.location)
@@ -244,11 +246,12 @@ class TelemetrySimulator:
     def _read(
         self, sensor_id: str, label: str, status: SensorStatus, boosts: dict[str, float], now: datetime
     ) -> SensorReading:
+        """One sensor's reading: leak-band level and probability, drained battery, drifting signal and health."""
         state = self._sensors.get(sensor_id)
         if state is None:
             battery = 100.0 if sensor_id in self._fresh_batteries else self._rng.uniform(15, 100)
             signal = self.FIXED_SIGNAL_DBM if sensor_id in self._fixed_signals else self._rng.uniform(-80, -55)
-            state = _SensorState(battery_pct=battery, signal_dbm=signal, last_heard=now)
+            state = SensorState(battery_pct=battery, signal_dbm=signal, last_heard=now)
             self._sensors[sensor_id] = state
         override = self._health_overrides.get(sensor_id, SensorHealthOverride())
         # The automatic values keep drifting underneath a manual setting, so "back to automatic" picks them up again.
@@ -284,6 +287,7 @@ class TelemetrySimulator:
         )
 
     def _health(self, status: SensorStatus, battery_pct: float, signal_dbm: float) -> SensorHealth:
+        """The single health label shown for a sensor, most serious problem first."""
         if battery_pct <= 0.0:
             return "flat battery"
         if status is SensorStatus.OFFLINE:

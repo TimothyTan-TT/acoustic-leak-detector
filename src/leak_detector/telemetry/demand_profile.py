@@ -24,9 +24,11 @@ class DemandProfile:
 
     @property
     def settings(self) -> DemandSettings:
+        """The settings this profile was built from."""
         return self._s
 
     def relative_use(self, hour: float) -> float:
+        """Water use at an hour of the day relative to the daily average: night floor, day level and two peaks."""
         s = self._s
         day = self._smooth_step(hour, 6.5) * (1 - self._smooth_step(hour, 22.5))
         peaks = self._bell(hour, s.morning_peak_hour, self.MORNING_WIDTH_H) + self.EVENING_SHARE * self._bell(
@@ -41,9 +43,11 @@ class DemandProfile:
 
     @staticmethod
     def _bell(hour: float, centre: float, width: float) -> float:
+        """Gaussian bump around ``centre``, wrapping round midnight."""
         distance = min(abs(hour - centre), 24 - abs(hour - centre))  # the day wraps round
         return math.exp(-0.5 * (distance / width) ** 2)
 
     @staticmethod
     def _smooth_step(hour: float, edge: float) -> float:
+        """Logistic step from 0 to 1 around ``edge``."""
         return 1 / (1 + math.exp(-(hour - edge) * 3))

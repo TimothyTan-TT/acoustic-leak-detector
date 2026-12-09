@@ -26,6 +26,7 @@ class RecordingRouterFactory:
         self._gateway = gateway
 
     def create(self) -> APIRouter:
+        """Build the /api/recordings router."""
         router = APIRouter(prefix="/api/recordings", tags=["recordings"])
         gateway = self._gateway
         read_wav = self._read_wav
@@ -36,6 +37,7 @@ class RecordingRouterFactory:
             sensor_id: Annotated[str, Query(max_length=100)] = "recording",
             pipe_id: Annotated[str, Query(max_length=100)] = "unknown",
         ) -> RecordingAnalysis:
+            """Analyse an uploaded WAV file as if one sensor had recorded it."""
             data = await read_wav(request)
             try:
                 return await run_in_threadpool(gateway.analyse, data, sensor_id, pipe_id)
@@ -44,6 +46,7 @@ class RecordingRouterFactory:
 
         @router.post("/analyses/{event_id}/summary")
         async def summarise(event_id: str) -> EventSummary:
+            """AI-written summary for an analysed recording."""
             try:
                 return await run_in_threadpool(gateway.summarise, event_id)
             except KeyError as error:
@@ -51,6 +54,7 @@ class RecordingRouterFactory:
 
         @router.get("")
         def list_recordings() -> list[LabelledRecording]:
+            """Every saved, labelled recording."""
             return gateway.recordings()
 
         @router.post("", status_code=status.HTTP_201_CREATED)
@@ -65,6 +69,7 @@ class RecordingRouterFactory:
             filename: Annotated[str, Query(max_length=255)] = "",
             notes: Annotated[str, Query(max_length=1000)] = "",
         ) -> LabelledRecording:
+            """Save a labelled WAV file for retraining."""
             data = await read_wav(request)
             try:
                 labelled = RecordingLabel(
@@ -82,16 +87,19 @@ class RecordingRouterFactory:
 
         @router.delete("/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
         def delete(recording_id: str) -> Response:
+            """Delete a saved recording."""
             if not gateway.delete(recording_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown recording {recording_id}")
             return Response(status_code=status.HTTP_204_NO_CONTENT)
 
         @router.get("/retrain")
         def retrain_status() -> RetrainStatus:
+            """Progress and result of the latest retraining."""
             return gateway.status()
 
         @router.post("/retrain", status_code=status.HTTP_202_ACCEPTED)
         def retrain() -> RetrainStatus:
+            """Start retraining in the background (409 if already running)."""
             try:
                 return gateway.start_retraining()
             except RuntimeError as error:
@@ -107,6 +115,7 @@ class RecordingRouterFactory:
         return str(error)
 
     async def _read_wav(self, request: Request) -> bytes:
+        """Read the request body, refusing empty uploads and anything over 20 MB."""
         declared = request.headers.get("content-length")
         if declared is not None and declared.isdigit() and int(declared) > self.MAX_UPLOAD_BYTES:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Recording is larger than 20 MB")

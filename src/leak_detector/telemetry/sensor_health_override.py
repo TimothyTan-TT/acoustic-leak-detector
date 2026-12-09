@@ -11,4 +11,5 @@ class SensorHealthOverride(BaseModel):
 
     @property
     def is_automatic(self) -> bool:
+        """True when neither battery nor signal is set by hand."""
         return self.battery_pct is None and self.signal_dbm is None

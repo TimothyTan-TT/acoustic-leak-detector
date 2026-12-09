@@ -40,8 +40,10 @@ class MelFilterbank:
 
     @staticmethod
     def _hz_to_mel(hz: float | NDArray[np.float64]) -> NDArray[np.float64]:
+        """Convert hertz to mels (HTK formula)."""
         return np.asarray(2595.0 * np.log10(1.0 + np.asarray(hz) / 700.0), dtype=np.float64)
 
     @staticmethod
     def _mel_to_hz(mel: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Convert mels back to hertz (HTK formula)."""
         return np.asarray(700.0 * (10.0 ** (mel / 2595.0) - 1.0), dtype=np.float64)

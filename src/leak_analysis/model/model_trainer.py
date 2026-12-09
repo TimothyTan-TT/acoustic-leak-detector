@@ -83,11 +83,13 @@ class ModelTrainer:
         return model, report
 
     def _fit(self, dataset: LabelledDataset) -> LeakClassifier:
+        """Train a fresh classifier with this trainer's settings."""
         model = LeakClassifier(n_estimators=self._n_estimators, seed=self._seed)
         model.fit(dataset)
         return model
 
     def _split_real(self, real: LabelledDataset) -> tuple[LabelledDataset, LabelledDataset]:
+        """Hold back a quarter of the real recordings (whole files, never slices) for testing, once there are enough."""
         empty = real.subset(np.arange(0))
         if len(np.unique(real.groups)) < self.MIN_RECORDINGS_TO_VALIDATE:
             return real, empty
@@ -97,6 +99,7 @@ class ModelTrainer:
 
     @staticmethod
     def _real_accuracy(model: LeakClassifier, test: LabelledDataset) -> float:
+        """Share of held-back real recordings classified correctly, averaging each recording's slices."""
         correct = []
         for group in np.unique(test.groups):
             rows: NDArray[np.intp] = np.flatnonzero(test.groups == group)
@@ -112,6 +115,7 @@ class ModelTrainer:
         n_real: int,
         real_accuracy: float | None,
     ) -> TrainingReport:
+        """Score the model on held-out simulated data and build the training report."""
         names = [kind.value for kind in LeakKind]
         predicted = model.predict_labels(test.features)
         matrix = confusion_matrix(test.labels, predicted, labels=names)

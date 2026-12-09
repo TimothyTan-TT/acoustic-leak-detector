@@ -5,6 +5,8 @@ from leak_detector.domain.sensor_status import SensorStatus
 
 
 class SensorView(BaseModel):
+    """A sensor or pump as the API shows it, with its live status and pump state."""
+
     sensor_id: str
     label: str
     x: float

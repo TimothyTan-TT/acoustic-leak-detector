@@ -30,6 +30,7 @@ class LeakRelocator:
         return self._moved(leak, on_pipe, self._fraction_on_new(leak.location, on_pipe), None)
 
     def _fraction_on_new(self, location: PipeLocation, pipe: Pipe) -> float:
+        """How far along the new pipe the leak sits: same fraction as before, mirrored if the ends swapped."""
         old = self._old_pipes.get(location.pipe_id)
         if old is None:
             return min(max(location.offset_m / pipe.length_m, 0.0), 1.0)
@@ -39,5 +40,6 @@ class LeakRelocator:
 
     @staticmethod
     def _moved(leak: ActiveLeak, pipe: Pipe, fraction: float, tap_id: str | None) -> ActiveLeak:
+        """The leak moved to a fraction along a pipe, attached to ``tap_id`` (or none)."""
         location = PipeLocation(pipe_id=pipe.pipe_id, offset_m=round(fraction * pipe.length_m, 2))
         return leak.model_copy(update={"location": location, "tap_id": tap_id})

@@ -82,6 +82,7 @@ class LeakAnalyzer:
 
     @staticmethod
     def _load_compatible(path: Path) -> LeakClassifier | None:
+        """Load a saved model, or None if the file is missing or unreadable (it is then retrained)."""
         if not path.exists():
             return None
         try:
@@ -187,11 +188,13 @@ class LeakAnalyzer:
         return result.model_copy(update={"summary": summary.text, "summary_source": summary.source})
 
     def _current(self) -> LeakClassifier:
+        """The classifier in use, read under the lock because retraining can swap it."""
         with self._lock:
             return self._classifier
 
     @staticmethod
     def _no_verdict(event_id: str, pipe_id: str, faults: list[SensorFault]) -> AnalysisResult:
+        """A result with no classification, for an event where every sensor is faulty."""
         return AnalysisResult(
             event_id=event_id,
             pipe_id=pipe_id,
@@ -219,6 +222,7 @@ class LeakAnalyzer:
         position: float | None,
         faults: list[SensorFault],
     ) -> AnalysisResult:
+        """Assemble the result from the classifier's prediction, the localised position and any faults."""
         located = prediction.label is not LeakKind.NO_LEAK
         return AnalysisResult(
             event_id=event_id,
@@ -238,6 +242,7 @@ class LeakAnalyzer:
 
     @staticmethod
     def _severity(label: LeakKind, intensity: float) -> Severity:
+        """Map a leak's intensity to low / medium / high severity; non-leaks have none."""
         if not label.is_leak:
             return Severity.NONE
         if intensity < 0.35:

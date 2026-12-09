@@ -21,6 +21,7 @@ class PipeRun:
     entry_sensor_ids: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        """Reject an empty run or one without an entry sensor per pipe."""
         if not self.pipes:
             raise ValueError("A pipe run needs at least one pipe")
         if len(self.pipes) != len(self.entry_sensor_ids):

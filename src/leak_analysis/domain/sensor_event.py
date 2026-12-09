@@ -19,6 +19,7 @@ class SensorEvent(BaseModel):
 
     @model_validator(mode="after")
     def _unique_sensors(self) -> "SensorEvent":
+        """Reject an event that lists the same sensor twice."""
         ids = [reading.sensor_id for reading in self.readings]
         if len(ids) != len(set(ids)):
             raise ValueError("each sensor may appear only once per event")
