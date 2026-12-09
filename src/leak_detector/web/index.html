@@ -176,6 +176,19 @@
     <aside class="side">
       <section class="card" id="editor-card" data-tab="map" hidden>
         <h2>Edit building <span class="muted" id="draft-stats"></span></h2>
+        <div class="form presets">
+          <label>Start from a preset<select id="preset-pick">
+            <option value="default">Default: 4 storeys, 2 risers, duty/standby pumps</option>
+            <option value="small">Small block: 2 storeys, 1 riser, 1 pump</option>
+            <option value="midrise">Mid-rise: 6 storeys, 3 risers, 3 pumps</option>
+            <option value="tower">Tower: 8 storeys, 2 pump zones</option>
+          </select></label>
+          <div class="row">
+            <button type="button" id="btn-load-preset">Load preset</button>
+            <button type="button" id="btn-reset-default">Reset to default building</button>
+          </div>
+          <p class="hint">Replaces the building being edited. Nothing changes until you Save; Cancel keeps the current building.</p>
+        </div>
         <div class="tools" role="group" aria-label="Editing tool">
           <button type="button" data-tool="move">Select / move</button>
           <button type="button" data-tool="sensor">Add sensor</button>
@@ -213,9 +226,11 @@
             <button type="button" id="btn-add-riser">Add a riser through every floor</button>
             <p class="hint" id="riser-where"></p>
             <div class="grid2">
-              <label>Taps per branch<input type="number" id="fill-tap-count" min="1" max="12" value="2"></label>
-              <button type="button" id="btn-fill-taps">Add taps to branches without any</button>
+              <label>Taps per branch<input type="number" id="fill-tap-count" min="0" max="12" value="2"></label>
+              <button type="button" id="btn-set-all-taps" class="primary" title="Every branch on every floor gets this many taps, evenly spaced along it. Tap names and settings are kept where they can be.">Set every branch to this</button>
+              <button type="button" id="btn-fill-taps">Only branches without taps</button>
             </div>
+            <p class="hint">"Set every branch" changes the whole building at once and spaces the taps evenly on each branch; 0 removes them all.</p>
             <p class="hint">The riser joins the existing pump header, or gets its own header with a duty and a standby pump if you tick Own pumps. Save to keep the changes.</p>
           </div>
         </details>

@@ -28,7 +28,7 @@ const state = {
   drag: null,
   water: [], // animated water lines: { pipe_id, el, label, flow, offset }
   taps: [], // tap outlets on branch pipes: { key, pipe_id, x, y, open, lpm, el }
-  supplyLine: null,
+  supplyLines: [], // the mains from the PUB supply and a drop into each pump
   flowLabels: [],
   heatmap: false,
   telemetry: null,
@@ -219,33 +219,39 @@ function drawBuilding(bandLayer, labelLayer) {
       `${pressures[i].toFixed(1)} bar`;
   });
   if (!source) return;
-  // Pump room (around every pump) and the external mains supply entering it.
-  // One room per pump set (a building with a separate high zone has two); the mains enter the leftmost.
+  // Pump room (around every pump) and the external mains supply feeding it.
+  // One room per pump set (a building with a separate high zone has two). The mains run along under
+  // the pump rooms and drop into every pump, so each pump (duty or standby, in every set) is on the supply.
   const pumps = state.network.sensors.filter((s) => s.kind === "pump");
   const rooms = [];
   for (const pump of pumps) {
     const set = pumpSet(pump.sensor_id);
-    const room = rooms.find((r) => r.some((p) => set.has(p.sensor_id)));
+    const room = rooms.find((r) => r.some((p) => set.has(p.sensor_id) || pumpSet(p.sensor_id).has(pump.sensor_id)));
     if (room) room.push(pump);
     else rooms.push([pump]);
   }
   if (!rooms.length) rooms.push([source]);
+  const fed = rooms.flat();
+  const mainsY = Math.max(...fed.map((s) => s.y)) + 30;
   const boxes = rooms
     .map((room) => ({
       x0: Math.min(...room.map((s) => s.x)) - 18, x1: Math.max(...room.map((s) => s.x)) + 18,
-      y0: Math.min(...room.map((s) => s.y)) - 18, y1: Math.max(...room.map((s) => s.y)) + 18,
+      // Take the mains into the room when they run just under it; a higher room's drops come down to them.
+      y0: Math.min(...room.map((s) => s.y)) - 18,
+      y1: mainsY - Math.max(...room.map((s) => s.y)) <= 40 ? mainsY + 10 : Math.max(...room.map((s) => s.y)) + 18,
     }))
     .sort((a, b) => a.x0 - b.x0);
   for (const b of boxes) {
     svg("rect", { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 6, class: "pump-room" }, bandLayer);
     svg("text", { x: b.x1 + 8, y: b.y1 - 4, class: "pump-label" }, labelLayer).textContent = "Pump room";
   }
-  const { x0, y0, y1 } = boxes[0];
-  const inY = (y0 + y1) / 2;
-  const supplyX = Math.max(Math.min(left - 110, x0 - 160), 6);
-  svg("line", { x1: supplyX, y1: inY, x2: x0, y2: inY, class: "pipe supply-pipe" }, bandLayer);
-  svg("text", { x: supplyX, y: inY - 10, class: "supply-name" }, labelLayer).textContent = "PUB supply";
-  state.supplyLine = { a: { x: supplyX, y: inY }, b: { x: x0, y: inY } };
+  const supplyX = Math.max(Math.min(left - 110, boxes[0].x0 - 160), 6);
+  const lastX = Math.max(...fed.map((s) => s.x));
+  const main = { a: { x: supplyX, y: mainsY }, b: { x: lastX, y: mainsY }, pumpId: null };
+  const drops = fed.map((s) => ({ a: { x: s.x, y: mainsY }, b: { x: s.x, y: s.y }, pumpId: s.sensor_id }));
+  for (const line of [main, ...drops]) svg("line", { x1: line.a.x, y1: line.a.y, x2: line.b.x, y2: line.b.y, class: "pipe supply-pipe" }, bandLayer);
+  svg("text", { x: supplyX, y: mainsY - 10, class: "supply-name" }, labelLayer).textContent = "PUB supply";
+  state.supplyLines = [main, ...drops];
 }
 
 // Taps come from the building layout (state.network.taps, or the editor's draft). Each one is on
@@ -364,11 +370,10 @@ function drawWater(layer, labelLayer) {
     const label = svg("text", { class: "flow-label" }, labelLayer);
     state.water.push({ pipe_id: pipe.pipe_id, el, label, flow: 0, offset: 0 });
   }
-  if (state.supplyLine) {
-    const { a, b } = state.supplyLine;
+  for (const { a, b, pumpId } of state.supplyLines) {
     const el = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "wat idle" }, layer);
-    const label = svg("text", { x: a.x, y: a.y + 18, class: "flow-label" }, labelLayer);
-    state.water.push({ pipe_id: null, el, label, flow: 0, offset: 0 });
+    const label = pumpId ? null : svg("text", { x: a.x, y: a.y + 18, class: "flow-label" }, labelLayer);
+    state.water.push({ pipe_id: null, supplyPump: pumpId, el, label, flow: 0, offset: 0 });
   }
   refreshFlows();
 }
@@ -377,6 +382,8 @@ function drawWater(layer, labelLayer) {
 function refreshFlows() {
   if (state.editing || !state.water.length) return;
   const flows = computeFlows();
+  const supplied = new Set(supplyIds());
+  const fromPump = new Map(); // water each running pump sends out
   let total = 0;
   for (const w of state.water) {
     if (w.pipe_id === null) continue;
@@ -395,7 +402,10 @@ function refreshFlows() {
       );
       b = pointOn(far.location) ?? b;
     }
-    if (f.from === supplySensorId()) total += f.flow;
+    if (supplied.has(f.from)) {
+      total += f.flow;
+      fromPump.set(f.from, (fromPump.get(f.from) ?? 0) + f.flow);
+    }
     w.flow = f.flow + IDLE_FLOW_LPM;
     for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) w.el.setAttribute(k, v);
     w.el.setAttribute("class", `wat ${f.flow > 0.05 ? "flowing" : "idle"}${f.leakFlow > 0 ? " leak-path" : ""}`);
@@ -408,11 +418,11 @@ function refreshFlows() {
       w.label.setAttribute("text-anchor", "end");
     }
   }
-  const supply = state.water.find((w) => w.pipe_id === null);
-  if (supply) {
-    supply.flow = total + IDLE_FLOW_LPM;
-    supply.el.setAttribute("class", `wat ${total > 0.05 ? "flowing" : "idle"}`);
-    supply.label.textContent = `${total.toFixed(1)} L/min`;
+  for (const supply of state.water.filter((w) => w.pipe_id === null)) {
+    const flow = supply.supplyPump ? fromPump.get(supply.supplyPump) ?? 0 : total;
+    supply.flow = flow + IDLE_FLOW_LPM;
+    supply.el.setAttribute("class", `wat ${flow > 0.05 ? "flowing" : "idle"}`);
+    if (supply.label) supply.label.textContent = `${total.toFixed(1)} L/min`;
   }
   for (const tap of state.taps) {
     if (!tap.el) continue;
@@ -495,7 +505,7 @@ function draw() {
   const markerLayer = svg("g", {}, root);
   const bulbLayer = svg("g", {}, root);
 
-  state.supplyLine = null;
+  state.supplyLines = [];
   drawBuilding(bandLayer, labelLayer);
   if (state.editing) {
     for (const row of floorRows()) {
@@ -1326,7 +1336,7 @@ const TOOL_HINTS = {
   sensor: "Click a pipe to put a sensor on it (the pipe is split in two and keeps its taps), or click an empty spot to add one; it is piped to the nearest sensor if that box is ticked.",
   pipe: "Click one sensor, then another, to lay a pipe between them.",
   tap: "Click a pipe to add a tap (named after its unit, e.g. #03-05). Drag a tap along its pipe to move it. Select a pipe to spread taps evenly along it.",
-  pump: "Click an empty spot to add a pump header with a duty pump and a standby pump, already piped. Click again to add another standby pump to the header. Move, delete or select a pump to change it.",
+  pump: "Click an empty spot to add a pump header with a duty pump and a standby pump, already piped. Once there are pumps, each click adds a standby pump to the nearest pump set, on the same supply. Move, delete or select a pump to change it.",
   delete: "Click a sensor (and its pipes), a pipe (and its taps) or a tap to remove it.",
 };
 
@@ -1448,8 +1458,13 @@ function onCanvasClick(event) {
     }
   } else if (state.tool === "pump") {
     const point = snapPoint(svgPoint(event), event, null);
-    const id = state.draft.sensors.some((s) => s.sensor_id === "HDR") ? addPumpToHeader(point) : addPumpSet(point);
-    state.selected = { kind: "sensor", id };
+    try {
+      const id = state.draft.sensors.some((s) => s.kind === "pump") ? addPumpToSet(point) : addPumpSet(point);
+      state.selected = { kind: "sensor", id };
+      setEditorError("");
+    } catch (error) {
+      setEditorError(error.message);
+    }
   } else {
     state.selected = null;
     state.pipeStart = null;
@@ -1495,7 +1510,7 @@ function dropOrphanTaps() {
 }
 
 // Pumps come as in the default building: a header (HDR) with a duty pump and a standby pump under it,
-// each piped to the header. With a header already there, each click adds one more standby pump to it.
+// each piped to the header. Once there are pumps, each click adds one more standby pump to the nearest set.
 const PUMP_DROP = 80, PUMP_SPACING = 90;
 function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
   const d = state.draft;
@@ -1516,19 +1531,38 @@ function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
   return first;
 }
 
-function addPumpToHeader(point) {
+// Every pump in the set that `id` belongs to (pumps piped to each other or to the same header).
+function pumpSetMembers(d, id) {
+  const members = new Set([id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const m of [...members]) for (const other of pumpSet(m, d)) if (!members.has(other)) (members.add(other), (grew = true));
+  }
+  return d.sensors.filter((s) => members.has(s.sensor_id));
+}
+
+// One more standby pump, in the pump set nearest the click, so it shares that set's supply and header.
+// It is piped to the set's header (HDR...), or, in a set without one (a single PUMP feeding the riser),
+// to the pump that feeds the building, as the generated layouts do. It lines up to the right of the set.
+function addPumpToSet(point) {
   const d = state.draft;
-  const header = d.sensors.find((s) => s.sensor_id === "HDR");
-  // Only the pumps on this header: another zone's pumps have their own room.
-  const onHeader = new Set(d.pipes.flatMap((p) => (p.start_sensor_id === "HDR" ? [p.end_sensor_id] : p.end_sensor_id === "HDR" ? [p.start_sensor_id] : [])));
-  const pumps = d.sensors.filter((s) => s.kind === "pump" && onHeader.has(s.sensor_id));
-  const taken = new Set(d.sensors.map((s) => s.sensor_id));
-  const id = nextId("PUMP-", taken);
-  // Line it up with the other pumps when there are any; otherwise put it where it was clicked.
-  const x = pumps.length ? Math.max(...pumps.map((p) => p.x)) + PUMP_SPACING : point.x;
-  const y = pumps.length ? pumps[0].y : point.y;
-  d.sensors.push({ sensor_id: id, label: `${pumps.some((p) => !p.standby) ? "Standby" : "Duty"} pump ${id.slice(5)}`, x, y, kind: "pump", standby: pumps.some((p) => !p.standby) });
-  d.pipes.push({ pipe_id: uniqueId(`P-${id}`, new Set(d.pipes.map((p) => p.pipe_id))), label: `${id} to header`, start_sensor_id: header.sensor_id, end_sensor_id: id, length_m: 2, material: "copper" });
+  const pumps = d.sensors.filter((s) => s.kind === "pump");
+  const nearest = pumps.reduce((best, s) => (Math.hypot(s.x - point.x, s.y - point.y) < Math.hypot(best.x - point.x, best.y - point.y) ? s : best));
+  const members = pumpSetMembers(d, nearest.sensor_id);
+  const ids = new Set(members.map((m) => m.sensor_id));
+  const neighbours = (id) => d.pipes.flatMap((p) => (p.start_sensor_id === id ? [p.end_sensor_id] : p.end_sensor_id === id ? [p.start_sensor_id] : []));
+  const outside = members.flatMap((m) => neighbours(m.sensor_id).filter((n) => !ids.has(n)));
+  const header = outside.find((n) => n.startsWith("HDR")) ?? outside.find((n, i) => outside.indexOf(n) !== i);
+  const feeder = members.find((m) => neighbours(m.sensor_id).some((n) => !ids.has(n))) ?? members.find((m) => !m.standby) ?? members[0];
+  const joinTo = header ?? feeder.sensor_id;
+  const right = members.reduce((r, m) => (m.x > r.x ? m : r));
+  let x = right.x + PUMP_SPACING;
+  const y = right.y;
+  while (d.sensors.some((s) => Math.hypot(s.x - x, s.y - y) < 40) && x < 3900) x += PUMP_SPACING / 2;
+  if (x > 3900) throw new Error("There is no room for another pump to the right of this pump set.");
+  const id = nextId("PUMP-", new Set(d.sensors.map((s) => s.sensor_id)));
+  d.sensors.push({ sensor_id: id, label: `Standby pump ${id.slice(5)}`, x, y, kind: "pump", standby: true });
+  d.pipes.push({ pipe_id: uniqueId(`P-${id}`, new Set(d.pipes.map((p) => p.pipe_id))), label: `${id} to ${joinTo}`, start_sensor_id: joinTo, end_sensor_id: id, length_m: 2, material: "copper" });
   return id;
 }
 
@@ -1823,6 +1857,17 @@ function fillEmptyBranches(count) {
   if (!empty.length) throw new Error("Every branch pipe already has taps.");
   for (const pipe of [...empty].sort((x, y) => Math.min(...ends(x)) - Math.min(...ends(y)))) spreadTaps(pipe, count);
   return empty.length;
+}
+
+// Set every branch pipe in the building to `count` taps, spaced evenly along each branch.
+// Existing taps keep their names (and settings) where they can; extra ones are removed.
+function setAllBranches(count) {
+  const d = state.draft;
+  if (!(Number.isInteger(count) && count >= 0 && count <= 12)) throw new Error("Use a whole number of taps per branch, 0 to 12.");
+  const branches = d.pipes.filter(isBranch);
+  if (!branches.length) throw new Error("There are no branch pipes yet. Add a floor or a riser with branches first.");
+  for (const pipe of [...branches].sort((x, y) => Math.min(...ends(x)) - Math.min(...ends(y)))) spreadTaps(pipe, count);
+  return branches.length;
 }
 
 function ends(pipe) {
@@ -2203,6 +2248,37 @@ async function generateLayout(event) {
   }
 }
 
+// Ready-made buildings. Each is generated like "Start from a generated block"; the tower then gets a
+// second riser with its own pumps, a separate pressure zone. "default" is the building the app starts with.
+const PRESETS = {
+  default: { params: {} },
+  small: { params: { floors: 2, risers: 1, pumps: 1 }, name: "Small block" },
+  midrise: { params: { floors: 6, risers: 3, pumps: 3 }, name: "Mid-rise block" },
+  tower: { params: { floors: 8, risers: 1, pumps: 2 }, name: "Tower, two pump zones", ownZone: true },
+};
+
+async function loadPreset(key) {
+  const preset = PRESETS[key];
+  if (!preset) return;
+  const before = state.draft;
+  try {
+    state.draft = structuredClone(await api("/api/layout/generate", { method: "POST", body: JSON.stringify(preset.params) }));
+    if (preset.name) state.draft.name = preset.name;
+    if (preset.ownZone) {
+      const xs = draftRows().flatMap((r) => r.sensors.map((s) => s.x));
+      addRiser(Math.round(Math.max(...xs) + 100 + WING_WEST), true, true);
+    }
+    checkDraftLimits(state.draft);
+    $("#layout-name").value = state.draft.name;
+    state.selected = null;
+    setEditorError("");
+  } catch (error) {
+    state.draft = before;
+    setEditorError(`Could not load the preset: ${describeError(error)}`);
+  }
+  showDraft();
+}
+
 async function copyLayout() {
   try {
     await navigator.clipboard.writeText(JSON.stringify(state.draft, null, 2));
@@ -2269,10 +2345,16 @@ function setupEditor() {
   $("#btn-cancel-edit").addEventListener("click", closeEditor);
   $("#btn-save-layout").addEventListener("click", saveDraft);
   $("#generate-form").addEventListener("submit", generateLayout);
+  $("#btn-load-preset").addEventListener("click", () => loadPreset($("#preset-pick").value));
+  $("#btn-reset-default").addEventListener("click", () => {
+    $("#preset-pick").value = "default";
+    loadPreset("default");
+  });
   $("#btn-copy-floor").addEventListener("click", () => runFloorTool(() => copyFloor(Number($("#copy-floor").value), Number($("#copy-count").value))));
   $("#btn-add-floor").addEventListener("click", () => runFloorTool(() => copyFloor(draftRows().length - 1, 1)));
   $("#btn-remove-floor").addEventListener("click", () => runFloorTool(removeTopFloor));
   $("#btn-fill-taps").addEventListener("click", () => runFloorTool(() => fillEmptyBranches(Number($("#fill-tap-count").value))));
+  $("#btn-set-all-taps").addEventListener("click", () => runFloorTool(() => setAllBranches(Number($("#fill-tap-count").value))));
   $("#btn-add-riser").addEventListener("click", () =>
     runFloorTool(() => {
       const gap = Number($("#riser-gap").value);
