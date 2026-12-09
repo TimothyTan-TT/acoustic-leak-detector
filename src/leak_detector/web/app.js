@@ -345,8 +345,7 @@ function drawTaps(layer) {
       event.stopPropagation();
       activate(event);
     });
-    const hint = state.editing ? "Enter to select" : "Enter to simulate a leak here, Shift+Enter to turn it on or off";
-    focusable(tap.el, `tap:${tap.tap_id}`, `Tap ${tapTitle(tap)}. ${hint}.`, activate);
+    focusable(tap.el, `tap:${tap.tap_id}`, tapLabel(tap), activate);
     tap.el.addEventListener("contextmenu", (event) => {
       if (state.editing) return;
       event.preventDefault();
@@ -377,6 +376,12 @@ function tapTitle(tap) {
   const how = tap.state === "auto" ? "automatic" : "set by you";
   const flow = tap.open ? `in use · ${tap.lpm.toFixed(1)} L/min` : "off";
   return `${tap.label}: ${flow} (${how}). Click to make this tap leak (or run the event chosen under Configure here). Right-click or Shift+click to turn it ${tap.open ? "off" : "on"}.`;
+}
+
+/** Screen-reader name of a tap: its tooltip plus what Enter does. */
+function tapLabel(tap) {
+  const hint = state.editing ? "Enter to select" : "Enter to simulate a leak here, Shift+Enter to turn it on or off";
+  return `Tap ${tapTitle(tap)}. ${hint}.`;
 }
 
 /** Turn a tap on if it is off, or off if it is running. */
@@ -473,6 +478,7 @@ function refreshFlows() {
     if (!tap.el) continue;
     tap.el.setAttribute("class", tapClass(tap));
     tap.title.textContent = tapTitle(tap);
+    tap.el.setAttribute("aria-label", tapLabel(tap)); // kept in step as the tap opens and closes
   }
 }
 
