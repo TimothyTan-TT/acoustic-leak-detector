@@ -425,3 +425,10 @@ kbd { font: inherit; font-size: 0.78rem; padding: 0 5px; border: 1px solid var(-
 /* Tabs: a little larger, clearer active state */
 .tabs button { font-size: 0.95rem; padding: 9px 18px; }
 .tabs button[aria-selected="true"] { box-shadow: inset 0 2px 0 var(--accent); }
+
+/* Keyboard use of the map: a clear ring on whatever has focus, and text only screen readers announce. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+#network [tabindex]:focus { outline: none; }
+.bulb:focus-visible, .tap:focus-visible { stroke: var(--accent); stroke-width: 4; }
+.pipe-hit:focus-visible { stroke: rgba(76, 141, 255, 0.45); }
+.active-leak:focus-visible .leak-hit { stroke: var(--accent); stroke-width: 3; }
