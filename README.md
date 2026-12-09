@@ -219,6 +219,8 @@ also publish the image to GitHub Container Registry.
 
 - Demo building: 4 floors, riser with 12 m storeys, 15 m west branch, 18 m + 22 m east branch.
 - Leak flow is 0.5 to 15 L/min scaled by intensity; the demo clock runs one building minute per second.
+- Any number of leaks can run at once. A leak in a zone with no water supply (its pumps have all failed) loses nothing until the supply returns.
+- A sensor whose battery reaches 0% has no signal and hears nothing, like an offline sensor, until its battery is replaced.
 - uPVC damps sound three times faster than copper; building noise levels are rough guesses.
 - A new pipe drawn in the editor defaults to 1 m per 20 drawing units; set the real length.
 - Each event is heard by the two online sensors that bracket the pipe it happens on.

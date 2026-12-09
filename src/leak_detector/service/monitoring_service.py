@@ -61,7 +61,9 @@ class MonitoringService:
 
     @property
     def network(self) -> PipeNetwork:
-        return self._network
+        with self._lock:
+            self._sync()
+            return self._network
 
     def layout(self) -> BuildingLayout:
         with self._lock:
@@ -76,11 +78,13 @@ class MonitoringService:
             self._ledger.keep_pipes(p.pipe_id for p in layout.pipes)
             self._network = network
             self._layout_name = layout.name
+            self._sync()
             self._store.save(layout)
 
     def simulate(self, request: SimulationRequest) -> SimulationOutcome:
         """Plan an event, let the two bracketing sensors 'hear' it, and analyse the result."""
         with self._lock:
+            self._sync()  # a sensor whose battery just went flat no longer hears anything
             plan = self._planner.plan(request, self._network)
             run = self._network.run_for(plan.location)
             event_id = uuid.uuid4().hex[:12]
@@ -99,17 +103,22 @@ class MonitoringService:
                 self._ledger.add(leak_id, location, intensity, None, cause="earthquake")
             if caused:
                 outcome = outcome.model_copy(update={"caused_leak_ids": caused})
+            self._sync()  # a failed pump can leave part of the building, and its leaks, without water
             self._remember(outcome)
             return outcome
 
     def leaks(self) -> LeakLedgerView:
         with self._lock:
+            self._sync()
             return self._ledger.view()
 
     def telemetry(self) -> TelemetryView:
         """Simulated live feed: sensor readings and health, and supply vs metered flow."""
         with self._lock:
-            return self._telemetry.snapshot(self._network, self._ledger.view().active)
+            self._sync()
+            snapshot = self._telemetry.snapshot(self._network, self._ledger.view().active)
+            self._sync()  # batteries drained a little while being read
+            return snapshot
 
     def demand(self) -> DemandSettings:
         with self._lock:
@@ -138,6 +147,7 @@ class MonitoringService:
     def set_clock(self, setting: ClockSetting) -> ClockSetting:
         """Move the building clock to a chosen time of day."""
         with self._lock:
+            self._sync()
             leak_flow = self._ledger.view().leak_flow_lpm
             self._telemetry.set_time(setting.minute_of_day, leak_flow)
             return setting
@@ -176,23 +186,28 @@ class MonitoringService:
         with self._lock:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.set_sensor_health(sensor_id, override)
+            self._sync()
 
     def replace_battery(self, sensor_id: str) -> None:
         with self._lock:
             self._network.sensor(sensor_id)  # raises KeyError for an unknown sensor
             self._telemetry.replace_battery(sensor_id)
+            self._sync()
 
     def clear_sensor_health(self) -> None:
         with self._lock:
             self._telemetry.clear_sensor_health()
+            self._sync()
 
     def set_duty_pump(self, sensor_id: str) -> None:
         with self._lock:
             self._network.set_duty_pump(sensor_id)
+            self._sync()
 
     def repair_pump(self, sensor_id: str) -> None:
         with self._lock:
             self._network.repair_pump(sensor_id)
+            self._sync()
 
     def set_tap_state(self, tap_id: str, state: TapState) -> None:
         with self._lock:
@@ -200,6 +215,14 @@ class MonitoringService:
 
     def describe_model(self) -> ModelDescription:
         return self._gateway.describe_model()
+
+    def _sync(self) -> None:
+        """Carry the live state across: flat batteries stop sensors hearing, and dry pipes stop leaks losing water.
+
+        Call with the lock held.
+        """
+        self._network.set_flat_batteries(self._telemetry.flat_battery_ids())
+        self._ledger.set_dry_pipes(self._network.dry_pipe_ids())
 
     def _analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> SimulationOutcome:
         analysis = self._gateway.analyse(event_id, plan, run)

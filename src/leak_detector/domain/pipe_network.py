@@ -47,6 +47,7 @@ class PipeNetwork:
         self._tap_state: dict[str, TapState] = dict.fromkeys(self._taps, TapState.AUTO)
         self._standby: set[str] = set()
         self._failed: set[str] = set()
+        self._flat: set[str] = set()  # sensors whose battery is flat: no radio, no hearing
 
     @classmethod
     def from_layout(cls, layout: BuildingLayout) -> "PipeNetwork":
@@ -151,6 +152,11 @@ class PipeNetwork:
                         reached.add(other)
                         todo.append(other)
         return set(self._sensors) - reached
+
+    def dry_pipe_ids(self) -> set[str]:
+        """Pipes with no water in them: both ends are in a part of the building no running pump reaches."""
+        dry = self.dry_sensor_ids()
+        return {p.pipe_id for p in self._pipes.values() if p.start_sensor_id in dry and p.end_sensor_id in dry}
 
     def fail_pump(self, sensor_id: str) -> str | None:
         """Break a pump. If it was running, the first working standby pump takes over; returns that pump's id."""
@@ -271,9 +277,16 @@ class PipeNetwork:
         self.sensor(sensor_id)
         self._status[sensor_id] = status
 
+    def set_flat_batteries(self, sensor_ids: Iterable[str]) -> None:
+        """Sensors whose battery is flat (0%). They hear nothing and send nothing until the battery is replaced."""
+        self._flat = set(sensor_ids) & set(self._sensors)
+
+    def has_flat_battery(self, sensor_id: str) -> bool:
+        return sensor_id in self._flat
+
     def is_listening(self, sensor_id: str) -> bool:
-        """An offline sensor sends nothing; faulty sensors still send (bad) data."""
-        return self.status(sensor_id) is not SensorStatus.OFFLINE
+        """An offline sensor or one with a flat battery sends nothing; faulty sensors still send (bad) data."""
+        return self.status(sensor_id) is not SensorStatus.OFFLINE and sensor_id not in self._flat
 
     def run_for(self, location: PipeLocation) -> PipeRun | None:
         """Find the run of pipe bracketing ``location`` between two listening sensors.
