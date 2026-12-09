@@ -1,14 +1,19 @@
 // "Recordings" panel: analyse an uploaded WAV file, or label it and retrain the AI on it.
 // Self-contained; it only appears when the server offers /api/recordings.
 
+/** First element matching a CSS selector. */
 const $ = (selector) => document.querySelector(selector);
+/** Escape text for safe use inside HTML. */
 const esc = (text) =>
   String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+/** A snake_case label in plain words. */
 const pretty = (text) => String(text ?? "").replaceAll("_", " ");
+/** A 0..1 value as a whole percentage. */
 const percent = (p) => `${Math.round(p * 100)}%`;
 const BANDS = ["125", "250", "500", "1k", "2k", "4k"];
 const NAMES = {};
 
+/** Call the API; throws an Error with the server's message on failure. */
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   if (!response.ok) {
@@ -24,22 +29,26 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+/** The WAV file chosen in the upload box, or null. */
 function file() {
   return $("#rec-file").files[0] ?? null;
 }
 
+/** Query string from the non-empty values. */
 function query(params) {
   const q = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value !== "" && value != null) q.set(key, value);
   return q.toString();
 }
 
+/** Show or clear the recordings panel's error message. */
 function showError(message) {
   const box = $("#rec-error");
   box.textContent = message;
   box.hidden = !message;
 }
 
+/** Fill the sensor and pipe lists from the building. */
 async function fillPlaces() {
   try {
     const network = await api("/api/network");
@@ -53,6 +62,7 @@ async function fillPlaces() {
   }
 }
 
+/** Upload the chosen WAV for analysis and show the verdict. */
 async function analyse() {
   const wav = file();
   if (!wav) return showError("Choose a WAV file first.");
@@ -78,6 +88,7 @@ async function analyse() {
   }
 }
 
+/** Headline and CSS class for a recording's verdict. */
 function verdict(a) {
   if (a.label == null) return { kind: "fault", text: "No verdict: the recording looks like a sensor fault" };
   if (a.is_leak) return { kind: "leak", text: `${pretty(a.label)} (${pretty(a.severity)} severity)` };
@@ -85,6 +96,7 @@ function verdict(a) {
   return { kind: "false-alarm", text: "No leak heard" };
 }
 
+/** Show a recording's verdict, class probabilities, warnings, spectrum, waveform and summary. */
 function renderResult(body, name) {
   const a = body.analysis;
   const v = verdict(a);
@@ -119,6 +131,7 @@ function renderResult(body, name) {
   syncLabelFields();
 }
 
+/** Octave-band spectrum as a small bar chart. */
 function appendSpectrum(container, levels) {
   const top = Math.max(...levels);
   const bars = levels
@@ -133,6 +146,7 @@ function appendSpectrum(container, levels) {
   container.appendChild(wrap);
 }
 
+/** Waveform of the recording on a canvas. */
 function appendWave(container, samples) {
   if (samples.length < 2) return;
   const wrap = document.createElement("div");
@@ -160,6 +174,7 @@ function appendWave(container, samples) {
   ctx.stroke();
 }
 
+/** Fetch and show the AI summary for an analysed recording. */
 async function summarise(eventId) {
   const box = $("#rec-summary"); // a newer upload may replace this box before the summary arrives
   try {
@@ -172,6 +187,7 @@ async function summarise(eventId) {
   }
 }
 
+/** Show the intensity and noise-source fields only for labels that use them. */
 function syncLabelFields() {
   const label = $("#rec-label").value;
   const isLeak = label === "small_leak" || label === "large_leak";
@@ -183,6 +199,7 @@ function syncLabelFields() {
   $("#rec-intensity-out").textContent = Number(range.value).toFixed(2);
 }
 
+/** Save the chosen WAV with its label for retraining. */
 async function saveLabelled() {
   const wav = file();
   if (!wav) return showError("Choose a WAV file first.");
@@ -211,6 +228,7 @@ async function saveLabelled() {
   }
 }
 
+/** List saved recordings with counts per label. */
 async function loadLibrary() {
   const list = await api("/api/recordings");
   const counts = {};
@@ -229,6 +247,7 @@ async function loadLibrary() {
   $("#rec-retrain").disabled = list.length === 0 || $("#rec-retrain").dataset.running === "1";
 }
 
+/** Delete a saved recording. */
 async function deleteRecording(id) {
   try {
     await api(`/api/recordings/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -238,6 +257,7 @@ async function deleteRecording(id) {
   loadLibrary();
 }
 
+/** Start retraining in the background. */
 async function retrain() {
   try {
     renderStatus(await api("/api/recordings/retrain", { method: "POST" }));
@@ -248,6 +268,7 @@ async function retrain() {
 
 let polling = null;
 
+/** Show retraining progress and result; disable the button while it runs. */
 function renderStatus(status) {
   const box = $("#rec-status");
   const button = $("#rec-retrain");
@@ -276,6 +297,7 @@ function renderStatus(status) {
   }
 }
 
+/** Poll retraining status while it runs. */
 async function pollStatus() {
   try {
     renderStatus(await api("/api/recordings/retrain"));
@@ -284,6 +306,7 @@ async function pollStatus() {
   }
 }
 
+/** Load the library and status, and wire up the recordings panel. */
 async function init() {
   try {
     await loadLibrary();

@@ -38,12 +38,14 @@ const MATERIAL_NAMES = { copper: "copper", upvc: "uPVC" };
 const IDLE_FLOW_LPM = 0.3; // normal consumption trickle so the pipes look alive
 const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
+/** Escape text for safe use inside HTML. */
 const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** First element matching a CSS selector. */
 const $ = (selector) => document.querySelector(selector);
 
-// FastAPI validation errors come as a list; say which item and field in words instead of showing raw JSON.
+/** FastAPI validation errors come as a list; say which item and field in words instead of showing raw JSON. */
 function readableDetail(detail) {
   if (!Array.isArray(detail)) return JSON.stringify(detail);
   const lines = detail.slice(0, 3).map((d) => {
@@ -53,6 +55,7 @@ function readableDetail(detail) {
   return lines.join("; ") + (detail.length > 3 ? ` (and ${detail.length - 3} more)` : "");
 }
 
+/** Call the dashboard API; throws an Error with a readable message on failure, returns null on 204. */
 async function api(path, options = {}) {
   const response = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -71,6 +74,7 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+/** Create an SVG element with attributes, optionally appending it to a parent. */
 function svg(tag, attrs = {}, parent = null) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
@@ -78,6 +82,7 @@ function svg(tag, attrs = {}, parent = null) {
   return el;
 }
 
+/** Store a fresh network snapshot from the API and index its sensors and pipes by id. */
 function setNetwork(network) {
   state.network = network;
   state.sensors = new Map(network.sensors.map((s) => [s.sensor_id, s]));
@@ -91,7 +96,7 @@ function setNetwork(network) {
 const TAP_FRACTIONS = [1 / 3, 2 / 3];
 const TAP_STUB = 16;
 
-// Where water enters: the pumps on duty (standby pumps carry nothing), else the PUMP sensor, else the lowest one.
+/** Where water enters: the pumps on duty (standby pumps carry nothing), else the PUMP sensor, else the lowest one. */
 function supplyIds() {
   const sensors = state.network.sensors;
   const pumps = sensors.filter((s) => s.kind === "pump");
@@ -103,18 +108,21 @@ function supplyIds() {
   return low ? [low.sensor_id] : [];
 }
 
-// Every pump has failed: the building has no water supply (pressures read 0 bar).
+/** Every pump has failed: the building has no water supply (pressures read 0 bar). */
 function noSupply() {
   const pumps = state.network.sensors.filter((s) => s.kind === "pump");
   return !state.editing && pumps.length > 0 && pumps.every((s) => s.standby || s.failed);
 }
 
+/** The sensor water enters the building from (first pump on duty, else the supply node). */
 function supplySensorId() {
   return supplyIds()[0];
 }
 
+/** True for sensor ids named after a floor, such as L3-E1. */
 const isFloorId = (id) => /^L\d+-/.test(id);
 
+/** Spanning tree of the pipes from the water supply: which end of each pipe is upstream. */
 function flowTree() {
   const tree = new Map(); // pipe_id -> { from, to }
   const parentPipe = new Map();
@@ -139,6 +147,7 @@ function flowTree() {
   return { tree, parentPipe };
 }
 
+/** Flow along every pipe: each open tap and each active leak draws water back up the tree to the pump. */
 function computeFlows() {
   const { tree, parentPipe } = flowTree();
   const flows = new Map([...tree].map(([id, t]) => [id, { ...t, flow: 0, leakFlow: 0 }]));
@@ -161,9 +170,10 @@ function computeFlows() {
   return flows;
 }
 
+/** True when a pipe between two points runs more up-and-down than across. */
 const isVertical = (a, b) => Math.abs(a.x - b.x) < Math.abs(a.y - b.y);
 
-// Floors are rows of sensors at the same height (the pump room's row excluded).
+/** Floors are rows of sensors at the same height (the pump room's row excluded). */
 function floorRows() {
   const source = supplySensorId();
   const named = state.network.sensors.some((s) => isFloorId(s.sensor_id)); // L1-..., L2-...: other nodes are plant
@@ -177,7 +187,7 @@ function floorRows() {
   return rows.length <= 12 ? rows : [];
 }
 
-// Static pressure: 0.7 bar at the top floor plus 0.098 bar per metre below it (pipe metres up the riser).
+/** Static pressure: 0.7 bar at the top floor plus 0.098 bar per metre below it (pipe metres up the riser). */
 function floorPressures(rows) {
   const { tree, parentPipe } = flowTree();
   const height = new Map(supplyIds().map((id) => [id, 0]));
@@ -198,6 +208,7 @@ function floorPressures(rows) {
   return heights.map((h) => 0.7 + 0.0981 * (top - h));
 }
 
+/** Draw the shaded floor bands and floor labels (with static pressure) behind the network. */
 function drawBuilding(bandLayer, labelLayer) {
   if (state.editing) {
     // Plain floor labels while editing; the bands follow the saved layout.
@@ -254,14 +265,17 @@ function drawBuilding(bandLayer, labelLayer) {
   state.supplyLines = [main, ...drops];
 }
 
-// Taps come from the building layout (state.network.taps, or the editor's draft). Each one is on
-// auto (the live feed opens it to match metered use) or turned on/off by the operator.
+/**
+ * Taps come from the building layout (state.network.taps, or the editor's draft). Each one is on
+ * auto (the live feed opens it to match metered use) or turned on/off by the operator.
+ */
 function tapCenter(tap) {
   const p = tapPoint(tap);
   if (!p) return null;
   return { x: p.x + p.dx + (p.dx ? 4 : 0), y: p.y + p.dy + (p.dy ? 4 : 0) };
 }
 
+/** Where a tap sits on the drawing: a point along its pipe and the offset of its little stub. */
 function tapPoint(tap) {
   const pipe = state.pipes.get(tap.pipe_id);
   if (!pipe) return null;
@@ -271,6 +285,7 @@ function tapPoint(tap) {
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dx: vertical ? TAP_STUB : 0, dy: vertical ? 0 : TAP_STUB };
 }
 
+/** Rebuild the tap list from the saved network, or from the draft while the editor is open. */
 function buildTaps() {
   const previous = new Map(state.taps.map((t) => [t.tap_id, t]));
   const source = state.editing ? state.draft?.taps ?? [] : state.network.taps ?? [];
@@ -282,7 +297,7 @@ function buildTaps() {
   });
 }
 
-// Each tap's state comes from the live feed, which runs every tap on its own through the day.
+/** Each tap's state comes from the live feed, which runs every tap on its own through the day. */
 function updateTaps(readings) {
   const byId = new Map((readings ?? []).map((r) => [r.tap_id, r]));
   for (const tap of state.taps) {
@@ -293,6 +308,7 @@ function updateTaps(readings) {
   }
 }
 
+/** Draw every tap as a small clickable outlet on its pipe. */
 function drawTaps(layer) {
   for (const tap of state.taps) {
     const p = tapPoint(tap);
@@ -318,6 +334,7 @@ function drawTaps(layer) {
   }
 }
 
+/** CSS class for a tap: running, forced on/off, selected in the editor. */
 function tapClass(tap) {
   if (state.editing) {
     const selected = state.selected?.kind === "tap" && state.selected.id === tap.tap_id;
@@ -326,12 +343,13 @@ function tapClass(tap) {
   return `tap${tap.open ? " open" : ""}${tap.state !== "auto" ? " manual" : ""}`;
 }
 
-// Short name under each tap on the map: the unit number (#03-02) when the label has one.
+/** Short name under each tap on the map: the unit number (#03-02) when the label has one. */
 function tapShortName(tap) {
   const unit = tap.label.match(/#\d+-\d+/);
   return unit ? unit[0] : tap.label.length > 12 ? `${tap.label.slice(0, 11)}…` : tap.label;
 }
 
+/** Tooltip for a tap: its unit, whether it is running and who set it. */
 function tapTitle(tap) {
   if (state.editing) return `${tap.label} (${tap.tap_id})`;
   const how = tap.state === "auto" ? "automatic" : "set by you";
@@ -339,10 +357,12 @@ function tapTitle(tap) {
   return `${tap.label}: ${flow} (${how}). Click to make this tap leak (or run the event chosen under Configure here). Right-click or Shift+click to turn it ${tap.open ? "off" : "on"}.`;
 }
 
+/** Turn a tap on if it is off, or off if it is running. */
 async function toggleTap(tap) {
   await setTapState(tap.tap_id, tap.open ? "off" : "on");
 }
 
+/** Force a tap on, off or back to automatic through the API. */
 async function setTapState(tapId, value) {
   try {
     setNetwork(await api(`/api/taps/${encodeURIComponent(tapId)}/state`, { method: "PUT", body: JSON.stringify({ state: value }) }));
@@ -351,16 +371,19 @@ async function setTapState(tapId, value) {
   }
 }
 
+/** Hand every tap the operator set back to automatic. */
 async function resetTaps() {
   for (const tap of state.taps.filter((t) => t.state !== "auto")) await setTapState(tap.tap_id, "auto");
 }
 
+/** Show the "Taps back to automatic" button only when some tap is set by hand. */
 function updateTapControls() {
   const manual = state.editing ? 0 : state.taps.filter((t) => t.state !== "auto").length;
   $("#btn-taps-auto").hidden = manual === 0;
   $("#btn-taps-auto").textContent = `Taps back to automatic (${manual})`;
 }
 
+/** Draw the animated water lines and the per-riser flow labels. */
 function drawWater(layer, labelLayer) {
   state.water = [];
   state.flowLabels = [];
@@ -378,7 +401,7 @@ function drawWater(layer, labelLayer) {
   refreshFlows();
 }
 
-// Updates the flow lines, riser numbers and taps in place (called every second by the live feed).
+/** Updates the flow lines, riser numbers and taps in place (called every second by the live feed). */
 function refreshFlows() {
   if (state.editing || !state.water.length) return;
   const flows = computeFlows();
@@ -431,6 +454,7 @@ function refreshFlows() {
   }
 }
 
+/** Heatmap colour from yellow (few leaks) to red (the most leaks on any pipe). */
 function heatColour(share) {
   // yellow (few leaks) to red (the most leaks on any pipe)
   const g = Math.round(179 - 98 * share);
@@ -438,6 +462,7 @@ function heatColour(share) {
   return `rgb(${Math.round(227 + 21 * share)}, ${g}, ${b})`;
 }
 
+/** Shade pipes by how many leaks they have had, when the heatmap is switched on. */
 function drawHeatmap(layer, labelLayer) {
   if (!state.heatmap || state.editing) return;
   const counts = state.leaks?.leak_counts ?? {};
@@ -455,6 +480,7 @@ function drawHeatmap(layer, labelLayer) {
 }
 
 let lastFrame = null;
+/** Animation frame: move the dashes along each water line at a speed set by its flow. */
 function animateWater(now) {
   const dt = lastFrame === null ? 0 : Math.min(now - lastFrame, 100);
   lastFrame = now;
@@ -465,6 +491,7 @@ function animateWater(now) {
   requestAnimationFrame(animateWater);
 }
 
+/** Drawing coordinates of a point on a pipe, from a pipe id and an offset in metres. */
 function pointOn(location) {
   const pipe = state.pipes.get(location.pipe_id);
   if (!pipe) return null;
@@ -474,6 +501,7 @@ function pointOn(location) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
+/** CSS class for a sensor bulb: listening, offline, fault, or blinking red/yellow during an alert. */
 function bulbClass(sensor) {
   if (sensor.flat_battery) return "offline"; // a flat battery: no radio, no hearing
   const alert = state.alert;
@@ -490,6 +518,7 @@ function bulbClass(sensor) {
   return sensor.status;
 }
 
+/** Redraw the whole map: floors, pipes, water, heatmap, taps, sensors, pumps and event markers. */
 function draw() {
   const root = $("#network");
   root.replaceChildren();
@@ -621,8 +650,10 @@ function draw() {
   }
 }
 
-// A leak right next to a sensor would hide under its bulb, so a click would hit the sensor instead.
-// Draw such a leak just outside the bulb, along its pipe.
+/**
+ * A leak right next to a sensor would hide under its bulb, so a click would hit the sensor instead.
+ * Draw such a leak just outside the bulb, along its pipe.
+ */
 function leakPoint(leak) {
   if (leak.tap_id) {
     const tap = state.taps.find((t) => t.tap_id === leak.tap_id);
@@ -632,6 +663,7 @@ function leakPoint(leak) {
   return clearOfBulbs(leak.location);
 }
 
+/** A point on the pipe nudged just clear of the nearest bulb, so a leak drawn there can still be clicked. */
 function clearOfBulbs(location) {
   const p = pointOn(location);
   const pipe = state.pipes.get(location.pipe_id);
@@ -648,12 +680,15 @@ function clearOfBulbs(location) {
   return p;
 }
 
+/** How many pumps the building has. */
 function pumpCount() {
   return state.network.sensors.filter((s) => s.kind === "pump").length;
 }
 
-// Duty/standby: clicking a standby pump runs it; clicking the duty pump hands over to the next pump.
-// Pumps that work together: piped to each other or to the same header. Mirrors PipeNetwork.pump_set.
+/**
+ * Duty/standby: clicking a standby pump runs it; clicking the duty pump hands over to the next pump.
+ * Pumps that work together: piped to each other or to the same header. Mirrors PipeNetwork.pump_set.
+ */
 function pumpSet(sensorId, net = state.network) {
   const pumps = new Set(net.sensors.filter((s) => s.kind === "pump").map((s) => s.sensor_id));
   const neighbours = (node) =>
@@ -663,13 +698,14 @@ function pumpSet(sensorId, net = state.network) {
   return new Set([sensorId, ...[...near, ...shared].filter((id) => pumps.has(id))]);
 }
 
-// The pump now running in a pump's set, for the pump-failure report.
+/** The pump now running in a pump's set, for the pump-failure report. */
 function runningInSet(pumpId) {
   const set = pumpSet(pumpId);
   const running = state.network.sensors.find((s) => set.has(s.sensor_id) && s.kind === "pump" && !s.standby && !s.failed);
   return running ? sensorName(running.sensor_id) : "No pump in this set: the floors it feeds have no water";
 }
 
+/** Repair a failed pump through the API. */
 async function repairPump(sensor) {
   try {
     setNetwork(await api(`/api/pumps/${encodeURIComponent(sensor.sensor_id)}/repair`, { method: "POST" }));
@@ -679,6 +715,7 @@ async function repairPump(sensor) {
   }
 }
 
+/** Make this pump the running one in its set (the others go on standby). */
 async function swapDuty(sensor) {
   const group = pumpSet(sensor.sensor_id);
   const pumps = state.network.sensors.filter((s) => group.has(s.sensor_id) && !s.failed);
@@ -691,6 +728,7 @@ async function swapDuty(sensor) {
   }
 }
 
+/** Take a sensor offline, or bring it back online. */
 async function cycleSensor(sensor) {
   const next = sensor.status === "ok" ? "offline" : "ok";
   try {
@@ -703,15 +741,18 @@ async function cycleSensor(sensor) {
   }
 }
 
+/** A snake_case label in plain words. */
 function pretty(label) {
   if (!label) return "unknown";
   return label.replaceAll("_", " ");
 }
 
+/** A 0..1 value as a whole percentage. */
 function percent(value) {
   return `${Math.round(value * 100)}%`;
 }
 
+/** Headline verdict and CSS class for an event: leak, false alarm, sensor fault, pump failure or unheard. */
 function verdictOf(outcome) {
   const analysis = outcome.analysis;
   if (outcome.pump_failure) {
@@ -728,6 +769,7 @@ function verdictOf(outcome) {
   return { kind: "false-alarm", text: "No leak" };
 }
 
+/** What the AI should have said for this simulated event type, to mark the verdict right or wrong. */
 function expectedKind(eventType) {
   if (eventType === "leak") return "leak";
   if (eventType === "sensor_fault") return "fault";
@@ -735,21 +777,25 @@ function expectedKind(eventType) {
   return "false-alarm";
 }
 
+/** A sensor's label and id, for messages. */
 function sensorName(id) {
   if (!id) return "none";
   const sensor = state.sensors.get(id);
   return sensor ? `${sensor.label} (${id})` : id;
 }
 
+/** Heading for an active leak: at a tap or along a pipe. */
 function leakName(leak) {
   return leak.tap_id ? `Leaking tap ${tapName(leak.tap_id)}` : "Active leak";
 }
 
+/** A tap's label and id, for messages. */
 function tapName(tapId) {
   const tap = (state.network?.taps ?? []).find((t) => t.tap_id === tapId);
   return tap ? `${tap.label} (${tapId})` : tapId;
 }
 
+/** Where an event is, in words: pipe, distance from its start, and tap if any. */
 function describeLocation(location, tapId = null) {
   if (!location) return "n/a";
   if (tapId) return `${esc(tapName(tapId))}, ${describeLocation(location)}`;
@@ -758,6 +804,7 @@ function describeLocation(location, tapId = null) {
   return `${location.offset_m.toFixed(1)} m from ${esc(pipe.start_sensor_id)} on ${esc(pipe.label)}`;
 }
 
+/** Show a plain message in the report panel. */
 function alertInPanel(message) {
   const report = $("#report");
   report.className = "report";
@@ -768,6 +815,7 @@ function alertInPanel(message) {
   report.appendChild(banner);
 }
 
+/** Report panel during the pause before the AI verdict: which sensors heard it first and second. */
 function renderDetected(outcome) {
   const a = outcome.analysis;
   const report = $("#report");
@@ -779,6 +827,7 @@ function renderDetected(outcome) {
   appendWaveforms(report, outcome);
 }
 
+/** Full report for an analysed event: verdict, confidence, intensity, location, waveforms, spectrum and summary. */
 function renderReport(outcome) {
   const report = $("#report");
   report.className = "report";
@@ -833,7 +882,7 @@ function renderReport(outcome) {
   appendWaveforms(report, outcome);
 }
 
-// A strong earthquake is not a leak itself, but it can crack pipes: say which ones are now leaking.
+/** A strong earthquake is not a leak itself, but it can crack pipes: say which ones are now leaking. */
 function crackNote(outcome) {
   const ids = outcome.caused_leak_ids ?? [];
   if (!ids.length) return "";
@@ -844,6 +893,7 @@ function crackNote(outcome) {
   return `<div class="banner leak crack">The shaking cracked ${ids.length === 1 ? "a pipe" : `${ids.length} pipes`}${where.length ? `: ${where.join(", ")}` : ""}. ${ids.length === 1 ? "It is" : "They are"} leaking now; see the red dots.</div>`;
 }
 
+/** How the naive loudness alarm would have done on this event, compared with the AI. */
 function loudnessText(outcome) {
   const a = outcome.analysis;
   const right = a.loudness_alarm === (outcome.scenario.event_type === "leak");
@@ -852,6 +902,7 @@ function loudnessText(outcome) {
 
 const BANDS = ["125", "250", "500", "1k", "2k", "4k"];
 
+/** Draw the octave-band spectrum of the closest sensor as a small bar chart. */
 function appendSpectrum(container, analysis) {
   const id = analysis.primary_sensor_id ?? Object.keys(analysis.spectra)[0];
   const levels = analysis.spectra?.[id];
@@ -872,6 +923,7 @@ function appendSpectrum(container, analysis) {
   container.appendChild(wrap);
 }
 
+/** Fetch active leaks and water-loss totals, then update the top bar and map. */
 async function loadLeaks() {
   try {
     state.leaks = await api("/api/leaks");
@@ -892,24 +944,28 @@ async function loadLeaks() {
   }
 }
 
-// How long a leak has been running, in building minutes (the server reports it; older servers only report
-// water lost, which grows at the leak's flow every building minute).
+/**
+ * How long a leak has been running, in building minutes (the server reports it; older servers only report
+ * water lost, which grows at the leak's flow every building minute).
+ */
 function leakMinutes(leak) {
   if (leak.minutes_running != null) return leak.minutes_running;
   return leak.flow_lpm > 0 ? leak.water_lost_l / leak.flow_lpm : 0;
 }
 
+/** Minutes as "12 min" or "1 h 05 min". */
 function durationText(minutes) {
   const m = Math.floor(minutes);
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
+/** Running-time label shown beside a leak. */
 function leakAgeText(leak) {
   return `⏱ ${durationText(leakMinutes(leak))}`;
 }
 
-// Sensor and pump problems in the top bar, so they are seen on every tab, not only on the Sensors tab.
+/** Sensor and pump problems in the top bar, so they are seen on every tab, not only on the Sensors tab. */
 function sensorAlerts() {
   const alerts = [];
   const readings = state.telemetry?.readings ?? [];
@@ -946,6 +1002,7 @@ function sensorAlerts() {
   return alerts;
 }
 
+/** Render the top-bar alert strip, with quick-fix buttons such as Replace battery and Fix signal. */
 function renderAlertStrip() {
   const strip = $("#alert-strip");
   if (!strip) return;
@@ -985,7 +1042,7 @@ function renderAlertStrip() {
   badge.textContent = String(count);
 }
 
-// Active leaks in the top strip, with how long each has run, so they stay in view on every tab.
+/** Active leaks in the top strip, with how long each has run, so they stay in view on every tab. */
 function renderLeakStrip(active) {
   for (const leak of active) {
     const label = state.leakAges.get(leak.leak_id);
@@ -1020,6 +1077,7 @@ function renderLeakStrip(active) {
 
 const VIEWS = ["map", "water", "sensors", "events"];
 
+/** Show one dashboard tab (the editor always stays on the map). */
 function showView(view) {
   if (!VIEWS.includes(view)) view = "map";
   if (state.editing) view = "map"; // the editor lives on the map
@@ -1038,6 +1096,7 @@ function showView(view) {
   }
 }
 
+/** Wire up the tab buttons and open the tab named in the URL hash. */
 function setupTabs() {
   for (const button of document.querySelectorAll(".tabs button")) {
     button.addEventListener("click", () => showView(button.dataset.view));
@@ -1045,8 +1104,10 @@ function setupTabs() {
   showView(location.hash.slice(1));
 }
 
-// Once the leak behind the last event is repaired, stop blinking its sensors and drop its position markers,
-// so the pipe no longer looks like it is still leaking.
+/**
+ * Once the leak behind the last event is repaired, stop blinking its sensors and drop its position markers,
+ * so the pipe no longer looks like it is still leaking.
+ */
 function clearRepairedAlert(active) {
   const markers = state.markers;
   if (state.busy || !markers?.eventId) return;
@@ -1060,6 +1121,7 @@ function clearRepairedAlert(active) {
 
 // Nothing to repair after a false alarm or a sensor fault, so its markers and blinking go by themselves.
 const CALM_MARKER_MS = 6000;
+/** Fade the markers of a false alarm (or similar) a few seconds after it, unless a newer event replaced them. */
 function fadeEventMarkers(eventId) {
   setTimeout(() => {
     if (state.markers?.eventId !== eventId || state.editing) return;
@@ -1068,6 +1130,7 @@ function fadeEventMarkers(eventId) {
   }, CALM_MARKER_MS);
 }
 
+/** Clear the blinking sensors and the event's markers on the map. */
 function clearEventMarkers() {
   state.alert = null;
   state.markers = null;
@@ -1075,6 +1138,7 @@ function clearEventMarkers() {
   state.leakCount = -1; // force a redraw
 }
 
+/** Repair a leak through the API, clearing its markers unless they point at another running leak. */
 async function repairLeak(id) {
   state.repairedIds.add(id);
   // Drop the last event's markers (the AI estimate and the dotted ring at the simulated source) unless they still
@@ -1095,11 +1159,13 @@ async function repairLeak(id) {
   loadLeaks();
 }
 
+/** Pipe material and building noise chosen under Conditions, sent with each simulation. */
 function conditions() {
   const form = new FormData($("#conditions"));
   return { material: form.get("material") || null, background: form.getAll("background") };
 }
 
+/** Draw each listening sensor's waveform, closest sensor first. */
 function appendWaveforms(container, outcome) {
   const analysis = outcome.analysis;
   const order = [analysis.primary_sensor_id, analysis.secondary_sensor_id].filter(Boolean);
@@ -1118,6 +1184,7 @@ function appendWaveforms(container, outcome) {
   }
 }
 
+/** Draw one waveform on a canvas, sharp on high-DPI screens. */
 function drawWave(canvas, samples, colour) {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 360;
@@ -1144,6 +1211,7 @@ function drawWave(canvas, samples, colour) {
   ctx.stroke();
 }
 
+/** Fetch and show the AI summary (Claude or template) for an event. */
 async function loadSummary(outcome) {
   const box = $("#summary");
   try {
@@ -1160,6 +1228,7 @@ async function loadSummary(outcome) {
   }
 }
 
+/** Add an event to the Events & AI log table (newest first, last 25 kept). */
 function addLogRow(outcome) {
   state.log.unshift(outcome);
   state.log = state.log.slice(0, 25);
@@ -1189,15 +1258,17 @@ function addLogRow(outcome) {
   }
 }
 
+/** Promise that resolves after ms milliseconds. */
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Where the simulated sound came from. A sensor fault makes no sound anywhere, so it has no ring.
+/** Where the simulated sound came from. A sensor fault makes no sound anywhere, so it has no ring. */
 function soundSource(outcome) {
   return outcome.scenario.event_type === "sensor_fault" ? null : outcome.scenario.location;
 }
 
+/** Run one simulated event: blink the closest two sensors, pause, then show the AI verdict and update leaks. */
 async function runEvent(request) {
   if (state.busy) return;
   state.busy = true;
@@ -1259,11 +1330,13 @@ async function runEvent(request) {
   }
 }
 
+/** Disable the simulate buttons while an event runs. */
 function setButtonsDisabled(disabled) {
   for (const button of document.querySelectorAll("#simulate-card button")) button.disabled = disabled;
   $("#btn-edit").disabled = disabled || state.editing;
 }
 
+/** Simulation request built from the Configure form. */
 function readConfiguredRequest() {
   const form = new FormData($("#config-form"));
   const request = {
@@ -1283,6 +1356,7 @@ function readConfiguredRequest() {
   return request;
 }
 
+/** Fill the Configure form's pipe list. */
 function populatePipes() {
   const pipeSelect = $("#pipe-select");
   pipeSelect.replaceChildren(new Option("Random", ""));
@@ -1300,6 +1374,7 @@ function populatePipes() {
   updateFaultSensors();
 }
 
+/** Fill the Configure form and keep its fault-sensor list in step with the chosen pipe. */
 function populateForm() {
   populatePipes();
   $("#pipe-select").addEventListener("change", updateFaultSensors);
@@ -1308,6 +1383,7 @@ function populateForm() {
   form.intensity.addEventListener("input", () => ($("#intensity-out").textContent = (form.intensity.value / 100).toFixed(2)));
 }
 
+/** Offer only the chosen pipe's end sensors as the faulty sensor. */
 function updateFaultSensors() {
   const select = $("#fault-sensor-select");
   const pipe = state.pipes.get($("#pipe-select").value);
@@ -1316,6 +1392,7 @@ function updateFaultSensors() {
   for (const id of [pipe.start_sensor_id, pipe.end_sensor_id]) select.appendChild(new Option(sensorName(id), id));
 }
 
+/** Start or stop automatic random events. */
 function setAuto(enabled) {
   clearInterval(state.autoTimer);
   state.autoTimer = null;
@@ -1326,6 +1403,7 @@ function setAuto(enabled) {
   }
 }
 
+/** Show the classifier type and validation accuracy in the top bar. */
 async function loadModelInfo() {
   try {
     const model = await api("/api/model");
@@ -1351,13 +1429,16 @@ const TOOL_HINTS = {
   delete: "Click a sensor (and its pipes), a pipe (and its taps) or a tap to remove it.",
 };
 
+/** CSS class for a sensor in the editor: selected, or the start of a pipe being drawn. */
 function editBulbClass(sensor) {
   const selected = state.selected?.kind === "sensor" && state.selected.id === sensor.sensor_id;
   return `edit${selected ? " selected" : ""}${state.pipeStart === sensor.sensor_id ? " pending" : ""}`;
 }
 
-// Each pump set runs one pump, whatever was added, deleted or ticked: keep `prefer` running if it is set to run,
-// else the set's first running pump, else its first pump that isn't `avoid`.
+/**
+ * Each pump set runs one pump, whatever was added, deleted or ticked: keep `prefer` running if it is set to run,
+ * else the set's first running pump, else its first pump that isn't `avoid`.
+ */
 function oneDutyPerSet(d, prefer = null, avoid = null) {
   const done = new Set();
   for (const pump of d.sensors.filter((s) => s.kind === "pump")) {
@@ -1375,6 +1456,7 @@ function oneDutyPerSet(d, prefer = null, avoid = null) {
   for (const s of d.sensors) if (s.kind !== "pump") delete s.standby;
 }
 
+/** Redraw the editor draft after a change (one duty pump per set, units renumbered). */
 function showDraft() {
   const d = state.draft;
   oneDutyPerSet(d);
@@ -1388,6 +1470,7 @@ function showDraft() {
   fillFloorTools();
 }
 
+/** Open the building editor on a copy of the saved layout. */
 async function openEditor() {
   showView("map");
   setAuto(false);
@@ -1413,6 +1496,7 @@ async function openEditor() {
   showDraft();
 }
 
+/** Leave the editor without saving and redraw the saved building. */
 async function closeEditor() {
   state.editing = false;
   state.draft = null;
@@ -1429,6 +1513,7 @@ async function closeEditor() {
   populatePipes();
 }
 
+/** Pick an editor tool (move, sensor, pipe, tap, delete). */
 function setTool(tool) {
   state.tool = tool;
   state.pipeStart = null;
@@ -1437,17 +1522,20 @@ function setTool(tool) {
   if (state.editing) showDraft();
 }
 
+/** Show or clear the editor's error message. */
 function setEditorError(message) {
   $("#editor-error").textContent = message;
   $("#editor-error").hidden = !message;
 }
 
+/** First free id of the form prefix1, prefix2 ... */
 function nextId(prefix, taken) {
   let n = 1;
   while (taken.has(`${prefix}${n}`)) n++;
   return `${prefix}${n}`;
 }
 
+/** Drawing coordinates of a mouse event. */
 function svgPoint(event) {
   const root = $("#network");
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(root.getScreenCTM().inverse());
@@ -1455,6 +1543,7 @@ function svgPoint(event) {
   return { x: Math.round(Math.min(Math.max(point.x, 20), box.width - 20)), y: Math.round(Math.min(Math.max(point.y, 30), box.height - 20)) };
 }
 
+/** Editor click on empty canvas: add a sensor, pump or riser there, depending on the tool. */
 function onCanvasClick(event) {
   if (!state.editing || event.target !== $("#network")) return;
   if (state.tool === "sensor") {
@@ -1483,6 +1572,7 @@ function onCanvasClick(event) {
   showDraft();
 }
 
+/** Editor click on a sensor: select, delete, or start/finish a pipe, depending on the tool. */
 function onEditSensorClick(sensor) {
   const d = state.draft;
   const id = sensor.sensor_id;
@@ -1515,6 +1605,7 @@ function onEditSensorClick(sensor) {
   showDraft();
 }
 
+/** Drop taps whose pipe was deleted. */
 function dropOrphanTaps() {
   const pipes = new Set(state.draft.pipes.map((p) => p.pipe_id));
   state.draft.taps = state.draft.taps.filter((t) => pipes.has(t.pipe_id));
@@ -1523,6 +1614,7 @@ function dropOrphanTaps() {
 // Pumps come as in the default building: a header (HDR) with a duty pump and a standby pump under it,
 // each piped to the header. Once there are pumps, each click adds one more standby pump to the nearest set.
 const PUMP_DROP = 80, PUMP_SPACING = 90;
+/** Add a pump header with a duty/standby pair at a point, optionally joined to the nearest riser. */
 function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
   const d = state.draft;
   d.sensors.push({ sensor_id: header, label: header === "HDR" ? "Pump header" : `Pump header ${header.slice(4)}`, x, y });
@@ -1542,7 +1634,7 @@ function addPumpSet({ x, y }, header = "HDR", join = $("#auto-join").checked) {
   return first;
 }
 
-// Every pump in the set that `id` belongs to (pumps piped to each other or to the same header).
+/** Every pump in the set that `id` belongs to (pumps piped to each other or to the same header). */
 function pumpSetMembers(d, id) {
   const members = new Set([id]);
   for (let grew = true; grew; ) {
@@ -1552,9 +1644,11 @@ function pumpSetMembers(d, id) {
   return d.sensors.filter((s) => members.has(s.sensor_id));
 }
 
-// One more standby pump, in the pump set nearest the click, so it shares that set's supply and header.
-// It is piped to the set's header (HDR...), or, in a set without one (a single PUMP feeding the riser),
-// to the pump that feeds the building, as the generated layouts do. It lines up to the right of the set.
+/**
+ * One more standby pump, in the pump set nearest the click, so it shares that set's supply and header.
+ * It is piped to the set's header (HDR...), or, in a set without one (a single PUMP feeding the riser),
+ * to the pump that feeds the building, as the generated layouts do. It lines up to the right of the set.
+ */
 function addPumpToSet(point) {
   const d = state.draft;
   const pumps = d.sensors.filter((s) => s.kind === "pump");
@@ -1580,10 +1674,12 @@ function addPumpToSet(point) {
 // Snap: line a sensor up with another sensor's row or column when it comes within a few pixels,
 // otherwise round to a 10 px grid. Untick "Snap" or hold Alt while dragging to place freely.
 const SNAP_GRID = 10, SNAP_ALIGN = 14, MIN_SENSOR_GAP = 16;
+/** True when snapping is on and Alt is not held. */
 function snapOn(event) {
   return $("#snap").checked && !event.altKey;
 }
 
+/** Snap a dragged sensor in line with other sensors (shown as guides), else to the grid. */
 function snapPoint(point, event, self) {
   state.snapGuides = [];
   if (!snapOn(event)) return point;
@@ -1599,7 +1695,7 @@ function snapPoint(point, event, self) {
   return { x: axis("x"), y: axis("y") };
 }
 
-// Fraction along a pipe (0 at its start sensor) nearest to a point on the drawing.
+/** Fraction along a pipe (0 at its start sensor) nearest to a point on the drawing. */
 function fractionAlong(pipe, point) {
   const a = state.sensors.get(pipe.start_sensor_id), b = state.sensors.get(pipe.end_sensor_id);
   const vx = b.x - a.x, vy = b.y - a.y;
@@ -1607,6 +1703,7 @@ function fractionAlong(pipe, point) {
   return Math.round(Math.min(Math.max(t, 0.02), 0.98) * 1000) / 1000;
 }
 
+/** Editor click on a pipe: select, delete, split with a new sensor, or add a tap, depending on the tool. */
 function onEditPipeClick(pipe, event) {
   if (state.tool === "delete") {
     state.draft.pipes = state.draft.pipes.filter((p) => p.pipe_id !== pipe.pipe_id);
@@ -1629,6 +1726,7 @@ function onEditPipeClick(pipe, event) {
   showDraft();
 }
 
+/** Editor click on a tap: select or delete it. */
 function onEditTapClick(tap) {
   if (state.drag?.moved) return;
   if (state.tool === "delete") {
@@ -1640,6 +1738,7 @@ function onEditTapClick(tap) {
   showDraft();
 }
 
+/** Start dragging a tap along its pipe. */
 function startTapDrag(event, tap) {
   if (!state.editing || state.tool !== "move") return;
   event.preventDefault();
@@ -1648,6 +1747,7 @@ function startTapDrag(event, tap) {
   state.selected = { kind: "tap", id: tap.tap_id };
 }
 
+/** Start dragging a sensor; taps on its pipes are pinned where they are. */
 function startDrag(event, sensor) {
   if (!state.editing || state.tool !== "move") return;
   event.preventDefault();
@@ -1655,8 +1755,10 @@ function startDrag(event, sensor) {
   state.selected = { kind: "sensor", id: sensor.sensor_id };
 }
 
-// Taps on the pipes of a sensor being dragged stay where they are on the drawing, not where they are along the pipe,
-// so moving a sensor (e.g. one just put between two taps) doesn't drag the taps with it.
+/**
+ * Taps on the pipes of a sensor being dragged stay where they are on the drawing, not where they are along the pipe,
+ * so moving a sensor (e.g. one just put between two taps) doesn't drag the taps with it.
+ */
 function pinnedTaps(sensorId) {
   const d = state.draft;
   const at = (id) => d.sensors.find((s) => s.sensor_id === id);
@@ -1671,6 +1773,7 @@ function pinnedTaps(sensorId) {
     });
 }
 
+/** Move pinned taps back to their old drawing positions after a sensor moves. */
 function keepTapsInPlace(pinned) {
   const at = (id) => state.draft.sensors.find((s) => s.sensor_id === id);
   for (const { tap, pipe, x, y } of pinned) {
@@ -1681,6 +1784,7 @@ function keepTapsInPlace(pinned) {
   }
 }
 
+/** Drag in progress: move the sensor (snapped) or slide the tap along its pipe. */
 function onDragMove(event) {
   if (!state.drag) return;
   if (state.drag.tapId) {
@@ -1706,11 +1810,12 @@ function onDragMove(event) {
 
 // ---- Quick add: sensible names, sensors on pipes, taps spread along pipes ----
 
-// Floor number at a height on the drawing, from the floor rows; null away from any floor.
+/** Floor number at a height on the drawing, from the floor rows; null away from any floor. */
 function levelAt(y) {
   return draftRows().find((r) => Math.abs(r.y - y) < 40)?.level ?? null;
 }
 
+/** Floor number of a pipe, from its sensor names or its height; null if unknown. */
 function pipeLevel(pipe) {
   const ends = [pipe.start_sensor_id, pipe.end_sensor_id];
   const named = ends.map((id) => id.match(/^L(\d+)-/)).find(Boolean);
@@ -1719,6 +1824,7 @@ function pipeLevel(pipe) {
   return a && b ? levelAt((a.y + b.y) / 2) : null;
 }
 
+/** Add a sensor at a point, named after its floor, refusing spots too close to another sensor. */
 function addSensorAt({ x, y }) {
   const d = state.draft;
   const near = d.sensors.find((s) => Math.hypot(s.x - x, s.y - y) < MIN_SENSOR_GAP);
@@ -1729,11 +1835,12 @@ function addSensorAt({ x, y }) {
   return id;
 }
 
+/** Pipe length in metres from drawing distance, to the nearest half metre (at least 1 m). */
 function pipeLength(a, b) {
   return Math.max(1, Math.round((Math.hypot(a.x - b.x, a.y - b.y) / PX_PER_M) * 2) / 2);
 }
 
-// Pipe a new sensor to the nearest other one: uPVC along a floor, copper up and down.
+/** Pipe a new sensor to the nearest other one: uPVC along a floor, copper up and down. */
 function joinToNearest(id) {
   const d = state.draft;
   const me = d.sensors.find((s) => s.sensor_id === id);
@@ -1752,7 +1859,7 @@ function joinToNearest(id) {
   });
 }
 
-// Put a sensor on a pipe: the pipe becomes two, lengths split where it was clicked, and its taps stay where they were.
+/** Put a sensor on a pipe: the pipe becomes two, lengths split where it was clicked, and its taps stay where they were. */
 function splitPipeWithSensor(pipe, fraction) {
   const d = state.draft;
   const a = d.sensors.find((s) => s.sensor_id === pipe.start_sensor_id);
@@ -1779,7 +1886,7 @@ function splitPipeWithSensor(pipe, fraction) {
   return id;
 }
 
-// A new tap named after its unit: #03-05 is level 3, the next unit number free on that floor.
+/** A new tap named after its unit: #03-05 is level 3, the next unit number free on that floor. */
 function addTap(pipe, fraction) {
   const d = state.draft;
   const level = pipeLevel(pipe);
@@ -1798,7 +1905,7 @@ function addTap(pipe, fraction) {
   return id;
 }
 
-// One more tap, in the middle of the biggest gap along the pipe (ends included).
+/** One more tap, in the middle of the biggest gap along the pipe (ends included). */
 function addTapInGap(pipe) {
   const spots = [0, ...state.draft.taps.filter((t) => t.pipe_id === pipe.pipe_id).map((t) => t.position_fraction).sort((a, b) => a - b), 1];
   if (spots.length - 2 >= 12) throw new Error("A pipe can have at most 12 taps.");
@@ -1807,7 +1914,7 @@ function addTapInGap(pipe) {
   addTap(pipe, Math.round(((spots[best] + spots[best + 1]) / 2) * 1000) / 1000);
 }
 
-// − 1 takes off the tap added most recently to this pipe (new taps go to the end of the list).
+/** − 1 takes off the tap added most recently to this pipe (new taps go to the end of the list). */
 function removeLastTap(pipe) {
   const d = state.draft;
   const mine = d.taps.filter((t) => t.pipe_id === pipe.pipe_id);
@@ -1819,6 +1926,7 @@ function removeLastTap(pipe) {
 // Keep unit numbers in order: on each floor, taps named "Unit #FF-NN" are numbered 01, 02, …
 // from left to right (then top to bottom), so adding or deleting a tap renumbers the rest.
 const UNIT_LABEL = /^Unit #\d+-\d+$/;
+/** Renumber tap units left to right on each floor (#FF-01, #FF-02 ...). */
 function renumberUnits() {
   const d = state.draft;
   if (!d) return;
@@ -1842,7 +1950,7 @@ function renumberUnits() {
   }
 }
 
-// Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first.
+/** Replace a pipe's taps with `count` taps spaced evenly, reusing the old names first. */
 function spreadTaps(pipe, count) {
   if (!(Number.isInteger(count) && count >= 0 && count <= 12)) throw new Error("Use a whole number of taps, 0 to 12, on one pipe.");
   const d = state.draft;
@@ -1855,12 +1963,13 @@ function spreadTaps(pipe, count) {
   }
 }
 
-// Branch pipes: both ends on the same floor and neither a pump.
+/** Branch pipes: both ends on the same floor and neither a pump. */
 function isBranch(pipe) {
   const [a, b] = [pipe.start_sensor_id, pipe.end_sensor_id].map((id) => state.draft.sensors.find((s) => s.sensor_id === id));
   return a && b && a.kind !== "pump" && b.kind !== "pump" && Math.abs(a.y - b.y) < 30 && levelAt(a.y) !== null;
 }
 
+/** Put count taps on every branch pipe that has none. */
 function fillEmptyBranches(count) {
   const d = state.draft;
   if (!(Number.isInteger(count) && count >= 1 && count <= 12)) throw new Error("Use a whole number of taps per branch, 1 to 12.");
@@ -1870,8 +1979,10 @@ function fillEmptyBranches(count) {
   return empty.length;
 }
 
-// Set every branch pipe in the building to `count` taps, spaced evenly along each branch.
-// Existing taps keep their names (and settings) where they can; extra ones are removed.
+/**
+ * Set every branch pipe in the building to `count` taps, spaced evenly along each branch.
+ * Existing taps keep their names (and settings) where they can; extra ones are removed.
+ */
 function setAllBranches(count) {
   const d = state.draft;
   if (!(Number.isInteger(count) && count >= 0 && count <= 12)) throw new Error("Use a whole number of taps per branch, 0 to 12.");
@@ -1881,10 +1992,12 @@ function setAllBranches(count) {
   return branches.length;
 }
 
+/** x of each end of a pipe in the draft. */
 function ends(pipe) {
   return [pipe.start_sensor_id, pipe.end_sensor_id].map((id) => state.draft.sensors.find((s) => s.sensor_id === id)?.x ?? 0);
 }
 
+/** Delete the top floor (its sensors, pipes and taps). */
 function removeTopFloor() {
   const d = state.draft;
   const rows = draftRows();
@@ -1897,7 +2010,7 @@ function removeTopFloor() {
 
 // ---- Floor tools: copy a floor several times, add a riser through every floor ----
 
-// Floors of the draft, bottom to top. Sensors named L<n>-... give the floor number; pumps and plant are left out.
+/** Floors of the draft, bottom to top. Sensors named L<n>-... give the floor number; pumps and plant are left out. */
 function draftRows() {
   const sensors = state.draft.sensors;
   const named = sensors.some((s) => isFloorId(s.sensor_id));
@@ -1916,6 +2029,7 @@ function draftRows() {
   return rows;
 }
 
+/** Fill the floor tools' floor list from the draft. */
 function fillFloorTools() {
   const rows = draftRows();
   const select = $("#copy-floor");
@@ -1928,6 +2042,7 @@ function fillFloorTools() {
 
 // A new wing goes to the right of everything on the floors, a set gap clear of the last wing's east end.
 const WING_WEST = 190, WING_EAST = 170;
+/** Where a new riser would go: a set gap right of the last wing or left of the first. */
 function riserSpot() {
   const rows = draftRows();
   const xs = rows.flatMap((r) => r.sensors.map((s) => s.x));
@@ -1938,7 +2053,7 @@ function riserSpot() {
   return Math.round(Math.max(...xs) + gap + (branches ? WING_WEST : 0));
 }
 
-// Make room on the left: move the whole building right so a new wing at x keeps its west branch on the drawing.
+/** Make room on the left: move the whole building right so a new wing at x keeps its west branch on the drawing. */
 function roomOnLeft(x, branches, ownPumps = false) {
   const need = 60 + Math.max(branches ? WING_WEST : 0, ownPumps ? PUMP_SPACING / 2 : 0) - x;
   if (need <= 0) return x;
@@ -1946,6 +2061,7 @@ function roomOnLeft(x, branches, ownPumps = false) {
   return x + need;
 }
 
+/** Describe where Add riser will put the new wing. */
 function showRiserSpot() {
   const x = riserSpot();
   const side = $("#riser-side").value === "left" ? "left of the first wing" : "right of the last wing";
@@ -1954,6 +2070,7 @@ function showRiserSpot() {
 
 // The server's limits for a building (see BuildingLayout and SensorSpec).
 const LAYOUT_LIMITS = { sensors: 200, pipes: 400, taps: 800, size: 4000 };
+/** Throw if the draft passes the building limits (sensors, pipes, taps, drawing size). */
 function checkDraftLimits(d) {
   for (const [key, label] of [["sensors", "sensors"], ["pipes", "pipes"], ["taps", "taps"]]) {
     const n = (d[key] ?? []).length;
@@ -1964,7 +2081,7 @@ function checkDraftLimits(d) {
   }
 }
 
-// Floor and riser tools change many things at once: if the result breaks a limit, nothing is changed.
+/** Floor and riser tools change many things at once: if the result breaks a limit, nothing is changed. */
 function runFloorTool(work) {
   const before = JSON.stringify(state.draft);
   try {
@@ -1979,6 +2096,7 @@ function runFloorTool(work) {
   showDraft();
 }
 
+/** An id no longer than 24 characters that isn't taken yet, and reserve it. */
 function uniqueId(base, taken) {
   let id = base.slice(0, 24);
   for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 20)}-${n}`;
@@ -1986,10 +2104,12 @@ function uniqueId(base, taken) {
   return id;
 }
 
+/** Rename "Level n"/"Ln" references in an id or label to another floor number. */
 function renumber(text, from, to) {
   return text.replace(new RegExp(`(Level |L)${from}(?!\\d)`, "g"), `$1${to}`);
 }
 
+/** Copy a floor (sensors, pipes, taps) count times on top, renumbering and joining the risers. */
 function copyFloor(index, count) {
   const d = state.draft;
   let rows = draftRows();
@@ -2042,6 +2162,7 @@ function copyFloor(index, count) {
   }
 }
 
+/** Add a riser wing at x with a base node, optionally branches and units on each floor and its own pumps. */
 function addRiser(x, withBranches, ownPumps = false) {
   const d = state.draft;
   const rows = draftRows();
@@ -2108,6 +2229,7 @@ function addRiser(x, withBranches, ownPumps = false) {
   }
 }
 
+/** Show the editor's form for the selected sensor, pipe or tap. */
 function renderSelection() {
   const box = $("#editor-selection");
   const sel = state.selected;
@@ -2188,6 +2310,7 @@ function renderSelection() {
   });
 }
 
+/** Sensors that no pump reaches through the pipes. */
 function unfedSensors(d) {
   const pumps = d.sensors.filter((s) => s.kind === "pump").map((s) => s.sensor_id);
   if (!pumps.length) return [];
@@ -2206,10 +2329,12 @@ function unfedSensors(d) {
   return d.sensors.filter((s) => !seen.has(s.sensor_id)).map((s) => s.sensor_id);
 }
 
+/** An API validation error in plain words. */
 function describeError(error) {
   return error.message.replace(/^\[|\]$/g, "").replace(/Value error, /g, "");
 }
 
+/** Validate the draft, warn once about parts no pump reaches, and save it with PUT /api/layout. */
 async function saveDraft() {
   const d = state.draft;
   d.name = $("#layout-name").value.trim() || "Custom building";
@@ -2244,6 +2369,7 @@ async function saveDraft() {
   }
 }
 
+/** Replace the draft with a generated block from the Generate form (saved only on Save). */
 async function generateLayout(event) {
   event.preventDefault();
   const form = new FormData(event.target);
@@ -2268,6 +2394,7 @@ const PRESETS = {
   tower: { params: { floors: 8, risers: 1, pumps: 2 }, name: "Tower, two pump zones", ownZone: true },
 };
 
+/** Replace the draft with a preset building (generated by the API), keeping the old one on failure. */
 async function loadPreset(key) {
   const preset = PRESETS[key];
   if (!preset) return;
@@ -2290,6 +2417,7 @@ async function loadPreset(key) {
   showDraft();
 }
 
+/** Copy the draft as JSON to the clipboard. */
 async function copyLayout() {
   try {
     await navigator.clipboard.writeText(JSON.stringify(state.draft, null, 2));
@@ -2301,7 +2429,7 @@ async function copyLayout() {
   }
 }
 
-// Pasted JSON must hold a drawable building before it replaces the draft; otherwise the draft stays as it was.
+/** Pasted JSON must hold a drawable building before it replaces the draft; otherwise the draft stays as it was. */
 function checkedImport(layout) {
   const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   const isId = (x) => typeof x === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(x);
@@ -2335,6 +2463,7 @@ function checkedImport(layout) {
   return { name, sensors, pipes, taps };
 }
 
+/** Replace the draft with the pasted JSON, if it describes a drawable building. */
 function importLayout() {
   const previous = state.draft;
   try {
@@ -2350,6 +2479,7 @@ function importLayout() {
   }
 }
 
+/** Wire up every editor button and form. */
 function setupEditor() {
   $("#btn-edit").addEventListener("click", openEditor);
   $("#btn-taps-auto").addEventListener("click", resetTaps);
@@ -2393,7 +2523,7 @@ function setupEditor() {
   });
 }
 
-// Click a tap to simulate an event right at it: a leak, unless Configure names another event type.
+/** Click a tap to simulate an event right at it: a leak, unless Configure names another event type. */
 function runAtTap(tap) {
   const request = readConfiguredRequest();
   delete request.pipe_id;
@@ -2404,6 +2534,7 @@ function runAtTap(tap) {
   runEvent(request);
 }
 
+/** Simulate an event at the clicked point of a pipe. */
 function runAtPipe(pipe, event) {
   // Click a pipe to simulate an event exactly there, using the configured event type and intensity.
   const a = state.sensors.get(pipe.start_sensor_id);
@@ -2423,6 +2554,7 @@ function runAtPipe(pipe, event) {
   runEvent(request);
 }
 
+/** Start the dashboard: load the network and model, wire up the controls, and start the live feed. */
 async function main() {
   setupTabs();
   setNetwork(await api("/api/network"));
@@ -2464,6 +2596,7 @@ main().catch((error) => alertInPanel(`Dashboard failed to load: ${error.message}
 
 // ---- Live feed: supply vs metered flow chart, sensor readings, sensor health ----
 
+/** Fetch the live feed and update the charts, tables, taps and alerts. */
 async function loadTelemetry() {
   try {
     state.telemetry = await api("/api/telemetry");
@@ -2483,6 +2616,7 @@ async function loadTelemetry() {
   renderAlertStrip();
 }
 
+/** Draw supply vs metered flow over the last three building hours. */
 function renderFlowChart(telemetry) {
   const root = $("#flow-chart");
   const samples = telemetry.flow;
@@ -2526,6 +2660,7 @@ function renderFlowChart(telemetry) {
     (gap > 0.05 ? `, ${gap.toFixed(1)} L/min unaccounted for.` : ", balanced.");
 }
 
+/** Minutes after midnight as HH:MM. */
 function clockText(minuteOfDay) {
   const h = Math.floor(minuteOfDay / 60), m = minuteOfDay % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
@@ -2538,12 +2673,14 @@ const NIGHT_FLOW_TITLES = {
   leak_suspected: "Night-flow check: probable leak",
 };
 
+/** Show the night-flow check's state and message. */
 function renderNightFlow(report) {
   const box = $("#night-flow");
   box.className = `night-flow ${report.state}`;
   box.innerHTML = `<strong>${NIGHT_FLOW_TITLES[report.state]}</strong> <span class="muted small">(${esc(report.window)}, flags flow that never drops below ${report.threshold_lpm} L/min)</span><br>${esc(report.message)}`;
 }
 
+/** Label and CSS class for a sensor's state in the live feed table. */
 function feedState(r) {
   if (r.health === "flat battery") return ["Flat battery", "state-offline"];
   if (r.status === "offline") return ["Offline", "state-offline"];
@@ -2552,12 +2689,14 @@ function feedState(r) {
   return ["Listening", "state-listening"];
 }
 
+/** A small horizontal bar for a 0..1 value, coloured warn/bad past thresholds. */
 function bar(value, warnAt, badAt, invert = false) {
   const pct = Math.round(Math.min(Math.max(value, 0), 1) * 100);
   const level = invert ? (value <= badAt ? "bad" : value <= warnAt ? "warn" : "") : value >= badAt ? "bad" : value >= warnAt ? "warn" : "";
   return `<div class="bar ${level}" title="${pct}%"><span style="width:${Math.max(pct, 2)}%"></span></div>`;
 }
 
+/** Render the live feed table (leak-band level and probability per sensor). */
 function renderFeed(readings) {
   $("#feed-body").innerHTML = readings
     .map((r) => {
@@ -2570,11 +2709,13 @@ function renderFeed(readings) {
     .join("");
 }
 
+/** Signal strength as 0-4 bars. */
 function signalBars(dbm) {
   const bars = dbm > -60 ? 4 : dbm > -70 ? 3 : dbm > -80 ? 2 : dbm > -90 ? 1 : 0;
   return `<span class="signal">${[4, 7, 10, 12].map((h, i) => `<i class="${i < bars ? "on" : ""}" style="height:${h}px"></i>`).join("")}</span>`;
 }
 
+/** "Last heard" time in words. */
 function heardText(seconds) {
   if (seconds < 2) return "just now";
   if (seconds < 60) return `${Math.round(seconds)} s ago`;
@@ -2594,6 +2735,7 @@ const HEALTH_CLASS = {
 const LOW_BATTERY_PCT = 20; // matches the simulator's low-battery threshold
 const WEAK_SIGNAL_DBM = -85; // and its weak-signal threshold
 
+/** Render the sensor health table (battery, signal, last heard, fix buttons). */
 function renderHealth(readings) {
   $("#health-body").innerHTML = readings
     .map(
@@ -2612,6 +2754,7 @@ function renderHealth(readings) {
 
 // ---- Sensor health editor ----
 
+/** Wire up the sensor health editor and its fix buttons. */
 function setupHealthEditor() {
   const form = $("#health-form");
   $("#health-body").addEventListener("click", (event) => {
@@ -2652,7 +2795,7 @@ function setupHealthEditor() {
   $("#health-all-auto").addEventListener("click", () => resetHealth(null));
 }
 
-// A fresh battery: back to 100% and drains on its own again (a hand-set battery level is dropped, the signal setting stays).
+/** A fresh battery: back to 100% and drains on its own again (a hand-set battery level is dropped, the signal setting stays). */
 async function replaceBatteries(sensorIds) {
   await healthCall(async () => {
     for (const id of sensorIds) await api(`/api/sensors/${encodeURIComponent(id)}/battery`, { method: "POST" });
@@ -2660,7 +2803,7 @@ async function replaceBatteries(sensorIds) {
   if (sensorIds.includes(state.healthPick)) $("#health-form").elements.battery_pct.value = "";
 }
 
-// A technician re-seats the antenna: a strong signal that drifts on its own again (a hand-set signal goes, the battery setting stays).
+/** A technician re-seats the antenna: a strong signal that drifts on its own again (a hand-set signal goes, the battery setting stays). */
 async function fixSignals(sensorIds) {
   await healthCall(async () => {
     for (const id of sensorIds) await api(`/api/sensors/${encodeURIComponent(id)}/signal`, { method: "POST" });
@@ -2668,6 +2811,7 @@ async function fixSignals(sensorIds) {
   if (sensorIds.includes(state.healthPick)) $("#health-form").elements.signal_dbm.value = "";
 }
 
+/** Put one sensor's (or every sensor's) battery and signal back to automatic. */
 async function resetHealth(sensorId) {
   const ids = sensorId ? [sensorId] : state.network.sensors.map((s) => s.sensor_id);
   await healthCall(async () => {
@@ -2689,6 +2833,7 @@ async function resetHealth(sensorId) {
   });
 }
 
+/** Run a health API call, showing any error under the form. */
 async function healthCall(work) {
   const error = $("#health-error");
   error.hidden = true;
@@ -2701,6 +2846,7 @@ async function healthCall(work) {
   }
 }
 
+/** Keep the health editor's sensor list in step with the building. */
 function fillHealthSensors() {
   const select = $("#health-form").elements.sensor_id;
   const ids = state.network.sensors.map((s) => s.sensor_id);
@@ -2709,6 +2855,7 @@ function fillHealthSensors() {
   pickHealthSensor(ids.includes(state.healthPick) ? state.healthPick : ids[0]);
 }
 
+/** Load a sensor's current battery and signal into the health editor. */
 function pickHealthSensor(id) {
   const form = $("#health-form");
   state.healthPick = id;
@@ -2723,6 +2870,7 @@ function pickHealthSensor(id) {
 
 // ---- Building clock and resets ----
 
+/** Wire up the building clock, Reset totals and Clear log. */
 function setupClockAndResets() {
   const form = $("#clock-form");
   $("#clock-button").addEventListener("click", () => {
@@ -2759,6 +2907,7 @@ function setupClockAndResets() {
 
 const DEMAND_FIELDS = ["usage_percent", "morning_peak_hour", "evening_peak_hour", "peak_height"];
 
+/** Wire up the Water use form (presets and custom values). */
 function setupDemand() {
   const morning = $("#demand-form [name=morning_peak_hour]");
   const evening = $("#demand-form [name=evening_peak_hour]");
@@ -2778,6 +2927,7 @@ function setupDemand() {
   }
 }
 
+/** Save new water-use settings through the API. */
 async function saveDemand(body) {
   try {
     const settings = await api("/api/demand", { method: "PUT", body: JSON.stringify(body) });
@@ -2788,6 +2938,7 @@ async function saveDemand(body) {
   }
 }
 
+/** Show water-use settings in the form. */
 function fillDemand(settings) {
   const form = $("#demand-form");
   form.preset.value = settings.preset;
@@ -2797,12 +2948,14 @@ function fillDemand(settings) {
   showDemandValues();
 }
 
+/** Show the usage and peak-height slider values beside them. */
 function showDemandValues() {
   const form = $("#demand-form");
   $("#usage-out").textContent = `${Math.round(form.usage_percent.value)}%`;
   $("#peak-out").textContent = `${Number(form.peak_height.value).toFixed(1)}×`;
 }
 
+/** Render the expected use per hour, refilling the form only when the settings changed. */
 function renderDemand(telemetry) {
   const key = JSON.stringify(telemetry.demand);
   if (state.demandShown !== key) {
