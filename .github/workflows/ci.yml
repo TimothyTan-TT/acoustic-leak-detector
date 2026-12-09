@@ -86,6 +86,11 @@ jobs:
           if [ "$healthy" != true ]; then echo "App never became healthy"; exit 1; fi
           curl -fsS http://localhost:8000/api/network > /dev/null
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{"event_type":"leak"}' http://localhost:8000/api/simulations > /dev/null
+          # Pipe records (SQLite in the app user's home), the last-10-seconds WAV and the weekend clock.
+          pipe=$(curl -fsS http://localhost:8000/api/network | python3 -c 'import json,sys; print(json.load(sys.stdin)["pipes"][0]["pipe_id"])')
+          curl -fsS "http://localhost:8000/api/pipes/$pipe/record" > /dev/null
+          curl -fsS "http://localhost:8000/api/pipes/$pipe/recording.wav" -o /tmp/last10.wav && test -s /tmp/last10.wav
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"minute_of_day":540,"day_type":"weekend"}' http://localhost:8000/api/clock | grep -q weekend
       - name: Container logs
         if: always()
         run: |
