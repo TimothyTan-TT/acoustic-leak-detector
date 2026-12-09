@@ -51,7 +51,8 @@ the first visit, and a collapsible Map key explains every symbol.
   *Earthquake* events that reach every sensor at once), sensor faults (flat line, detached,
   spikes) and pump failures. Tick *Auto* for a steady stream.
 - **Configured events**: choose the event type, pipe or tap, position, intensity and an
-  optional sensor fault, or simply click a pipe or tap on the map to put an event there.
+  optional sensor fault, or Shift+click a pipe (or click a tap) on the map to put an event
+  there.
 - **Conditions**: copper or uPVC pipe, pump/traffic/aircon background noise, and a naive
   loudness alarm shown next to the AI so you can compare them.
 - **Water loss**: each active leak loses water (litres and cost at an assumed S$1.50/m³)
@@ -76,7 +77,7 @@ from 21:00, and can be set to any time.
   district meters, and it still works when acoustic sensors are down.
 - **Water use**: every tap opens and closes on its own following a daily demand profile
   (night lull, morning and evening peaks). Pick a weekday, weekend or quiet pattern, or set
-  usage, peak times and peak height by hand. Click a tap to force it on or off.
+  usage, peak times and peak height by hand. Shift+click a tap to force it on or off.
 - **Sensor health**: on the *Sensors* tab, set any sensor's battery, signal and state by
   hand, *Replace battery* or *Fix signal*. A sensor at 0% battery hears nothing, like an
   offline one.
@@ -105,6 +106,24 @@ The editor refuses changes past the building limits (200 sensors, 400 pipes, 800
 and warns once if part of the building isn't piped to any pump. Active leaks follow their
 pipe or tap when the layout changes. Layouts are saved to `LEAK_DETECTOR_LAYOUT_PATH`
 (default `~/.config/leak_detector/layout.json`).
+
+### Pipe details and maintenance records
+
+Click a pipe section (the pipe between two sensors) to open its details beside the map:
+
+- **Key dates**: last maintained, last inspected and next inspection due (red when overdue).
+- **Asset record**: condition, install date and age, diameter, pressure rating, inspection
+  interval, number of leak repairs and notes. Press *Edit* to change any of them.
+- **Maintenance history**: every inspection, repair, replacement or flushing, newest first,
+  with technician and cost. Log a new entry with the form (it can also update the pipe's
+  condition), or delete one.
+- **Live**: active leaks on the pipe and how many it has had.
+
+Repairing a leak on the map adds a *Leak repair* entry to the pipe's history automatically,
+with the work order, flow and water lost. Records are stored in SQLite at
+`LEAK_DETECTOR_RECORDS_PATH` (default `~/.config/leak_detector/pipe_records.sqlite3`) and are
+keyed by pipe id, so they survive layout edits. A pipe with no record gets plausible
+starting values the first time it is opened, tagged *demo data* until you edit them.
 
 ### Recordings and retraining (Python app only)
 
@@ -184,6 +203,8 @@ src/
     telemetry/              TelemetrySimulator: live feed, taps, demand, night-flow check
     analysis/               AnalysisGateway protocol and its LeakAnalysisGateway adapter
     recordings/             RecordingGateway: WAV upload, labels, background retraining
+    records/                PipeRecordStore (SQLite), PipeRecordService: asset details and
+                            maintenance history per pipe, demo seeding
     building/               demo building generator and layout persistence
     api/                    routers, response views and HTTP error translation
     web/                    index.html, app.js, recordings.js, guide.js, styles.css
@@ -322,6 +343,9 @@ When you add or change an API route, change the engine to match.
 | POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |
 | GET / PUT | `/api/demand` | Water-use pattern: preset, usage %, peak times, peak height |
+| GET / PUT | `/api/pipes/{id}/record` | A pipe's asset details, key dates and maintenance history; replace its asset details |
+| POST | `/api/pipes/{id}/maintenance` | Log maintenance or an inspection (`performed_on`, `kind`, `description`, optional `technician`, `cost_sgd`, `condition_after`) |
+| DELETE | `/api/pipes/{id}/maintenance/{entry_id}` | Delete a maintenance entry |
 | POST | `/api/leaks/reset` | Reset water lost, cost and leak counts (active leaks keep running) |
 | GET / PUT | `/api/clock` | Building time as `minute_of_day`; setting it restarts the flow history |
 | PUT | `/api/sensors/{id}/health` | Set a sensor's `battery_pct` / `signal_dbm` by hand (`null` = automatic) |

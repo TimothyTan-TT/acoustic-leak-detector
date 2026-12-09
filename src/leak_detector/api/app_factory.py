@@ -6,19 +6,31 @@ from fastapi.staticfiles import StaticFiles
 
 from leak_detector import __version__
 from leak_detector.api.api_router_factory import ApiRouterFactory
+from leak_detector.api.pipe_record_router_factory import PipeRecordRouterFactory
 from leak_detector.api.recording_router_factory import RecordingRouterFactory
 from leak_detector.recordings.recording_gateway import RecordingGateway
+from leak_detector.records.pipe_record_service import PipeRecordService
 from leak_detector.service.monitoring_service import MonitoringService
 
 
 class AppFactory:
-    """Creates the FastAPI app: JSON API under /api and the dashboard at /."""
+    """Creates the FastAPI app: JSON API under /api and the dashboard at /.
+
+    Recordings and pipe records are optional: without them their routes are left out (and the
+    dashboard says pipe records are unavailable), which keeps tests that don't need them simple.
+    """
 
     WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
-    def __init__(self, service: MonitoringService, recordings: RecordingGateway | None = None) -> None:
+    def __init__(
+        self,
+        service: MonitoringService,
+        recordings: RecordingGateway | None = None,
+        records: PipeRecordService | None = None,
+    ) -> None:
         self._service = service
         self._recordings = recordings
+        self._records = records
 
     def create(self) -> FastAPI:
         """Assemble the FastAPI app: API routers, static files, the dashboard page and /health."""
@@ -26,6 +38,8 @@ class AppFactory:
         app.include_router(ApiRouterFactory(self._service).create())
         if self._recordings is not None:
             app.include_router(RecordingRouterFactory(self._recordings).create())
+        if self._records is not None:
+            app.include_router(PipeRecordRouterFactory(self._records).create())
         app.mount("/static", StaticFiles(directory=self.WEB_DIR), name="static")
         index = self.WEB_DIR / "index.html"
 

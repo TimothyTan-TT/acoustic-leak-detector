@@ -1,6 +1,7 @@
 import random
 import threading
 import uuid
+from collections.abc import Callable
 
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
@@ -11,6 +12,7 @@ from leak_detector.domain.pipe_network import PipeNetwork
 from leak_detector.domain.pipe_run import PipeRun
 from leak_detector.domain.sensor_status import SensorStatus
 from leak_detector.domain.tap_state import TapState
+from leak_detector.service.active_leak import ActiveLeak
 from leak_detector.service.event_history import EventHistory
 from leak_detector.service.leak_ledger import LeakLedger
 from leak_detector.service.leak_ledger_view import LeakLedgerView
@@ -55,7 +57,15 @@ class MonitoringService:
         self._telemetry = telemetry or TelemetrySimulator(random.Random())
         self._outcomes = OutcomeFactory(gateway)
         self._history = EventHistory(self.HISTORY_SIZE)
+        self._repair_listeners: list[Callable[[ActiveLeak], None]] = []
         self._lock = threading.Lock()
+
+    def add_repair_listener(self, listener: Callable[[ActiveLeak], None]) -> None:
+        """Call ``listener`` with each leak an operator repairs (one at a time or with Repair all).
+
+        It runs after the service's lock is released, so it may call back into the service.
+        """
+        self._repair_listeners.append(listener)
 
     @property
     def network(self) -> PipeNetwork:
@@ -137,7 +147,11 @@ class MonitoringService:
     def repair_leak(self, leak_id: str) -> bool:
         """Repair one leak; False if no such active leak."""
         with self._lock:
-            return self._ledger.repair(leak_id)
+            leak = next((leak for leak in self._ledger.view().active if leak.leak_id == leak_id), None)
+            repaired = self._ledger.repair(leak_id)
+        if repaired and leak is not None:
+            self._announce_repairs([leak])
+        return repaired
 
     def reset_leak_totals(self) -> None:
         """Zero water lost, cost and leak counts while active leaks keep running."""
@@ -160,7 +174,16 @@ class MonitoringService:
     def repair_all_leaks(self) -> int:
         """Repair every active leak; returns how many were repaired."""
         with self._lock:
-            return self._ledger.repair_all()
+            leaks = self._ledger.view().active
+            count = self._ledger.repair_all()
+        self._announce_repairs(leaks)
+        return count
+
+    def _announce_repairs(self, leaks: list[ActiveLeak]) -> None:
+        """Tell the repair listeners about leaks just repaired (called without the lock held)."""
+        for leak in leaks:
+            for listener in self._repair_listeners:
+                listener(leak)
 
     def summarise(self, event_id: str) -> EventSummary:
         """AI summary for an analysed event. Cached, because it may call an LLM."""

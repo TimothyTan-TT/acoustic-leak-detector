@@ -32,6 +32,10 @@ const state = {
   flowLabels: [],
   heatmap: false,
   telemetry: null,
+  pipeDetail: null, // pipe_id shown in the Pipe details panel
+  pipeRecord: null, // its record from /api/pipes/{id}/record: details, key dates, maintenance history
+  pipeRecordError: null, // why the record could not be loaded
+  pipeEditingDetails: false, // the details are open in their edit form
 };
 
 const MATERIAL_NAMES = { copper: "copper", upvc: "uPVC" };
@@ -104,7 +108,9 @@ function setNetwork(network) {
   state.network = network;
   state.sensors = new Map(network.sensors.map((s) => [s.sensor_id, s]));
   state.pipes = new Map(network.pipes.map((p) => [p.pipe_id, p]));
+  if (state.pipeDetail && !state.pipes.has(state.pipeDetail)) closePipeDetails(); // the pipe left the building
   draw();
+  renderPipeDetails();
 }
 
 // Water enters from the external (PUB) supply at the pump room (the PUMP sensor, else the lowest
@@ -582,7 +588,9 @@ function draw() {
     const a = state.sensors.get(pipe.start_sensor_id);
     const b = state.sensors.get(pipe.end_sensor_id);
     const selected = state.selected?.kind === "pipe" && state.selected.id === pipe.pipe_id;
-    const active = state.editing ? (selected ? " selected" : "") : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
+    const active = state.editing
+      ? (selected ? " selected" : "")
+      : state.pipeDetail === pipe.pipe_id ? " selected" : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
     svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe mat-${pipe.material ?? "copper"}${active}` }, pipesLayer);
     if (!state.editing && pipe.covered === false) {
       const gap = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "gap" }, pipesLayer);
@@ -590,10 +598,12 @@ function draw() {
     }
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
     svg("title", {}, hit).textContent =
-      `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). Click to simulate an event here.`;
+      `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). ` +
+      "Click for its details and maintenance history; Shift+click to simulate an event here.";
     const activatePipe = (event) => {
       if (state.editing) onEditPipeClick(pipe, event);
-      else runAtPipe(pipe, event);
+      else if (event.shiftKey) runAtPipe(pipe, event);
+      else openPipeDetails(pipe.pipe_id, { fromKeyboard: event.type === "keydown" });
     };
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -604,8 +614,8 @@ function draw() {
       hit,
       `pipe:${pipe.pipe_id}`,
       `Pipe ${pipe.label}, ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"}${pipe.covered === false ? ", coverage gap" : ""}. ` +
-        (state.editing ? "Enter to select." : "Enter to simulate an event at its middle."),
-      (event) => activatePipe({ point: middle, shiftKey: event.shiftKey, altKey: event.altKey }),
+        (state.editing ? "Enter to select." : "Enter for its details, Shift+Enter to simulate an event at its middle."),
+      (event) => activatePipe({ type: "keydown", point: middle, shiftKey: event.shiftKey, altKey: event.altKey }),
     );
   }
 
@@ -1022,6 +1032,7 @@ async function loadLeaks() {
     state.leakCount = signature;
     draw();
   }
+  renderPipeLive();
 }
 
 /**
@@ -1237,6 +1248,7 @@ async function repairLeak(id) {
   }
   state.leakCount = -1;
   loadLeaks();
+  loadPipeRecord(); // the repair was logged as maintenance on its pipe
 }
 
 /** Pipe material and building noise chosen under Conditions, sent with each simulation. */
@@ -1553,6 +1565,7 @@ function showDraft() {
 /** Open the building editor on a copy of the saved layout. */
 async function openEditor() {
   showView("map");
+  closePipeDetails(); // the editor takes over the side column
   setAuto(false);
   $("#auto-toggle").checked = false;
   try {
@@ -2635,6 +2648,380 @@ function runAtPipe(pipe, event) {
   runEvent(request);
 }
 
+// ---- Pipe details: click a pipe for its asset record and maintenance history (a SQLite database on the server) ----
+
+const CONDITION_NAMES = { good: "Good", fair: "Fair", poor: "Poor", critical: "Critical" };
+const KIND_NAMES = {
+  inspection: "Inspection",
+  leak_repair: "Leak repair",
+  repair: "Repair",
+  replacement: "Replacement",
+  flushing: "Flushing",
+  other: "Other",
+};
+const SOURCE_TAGS = {
+  system: ["automatic", "Logged by the dashboard when the leak was repaired"],
+  demo: ["demo data", "Made-up starting history for the demo; delete it once real records are in"],
+};
+
+/** `<option>`s for a { value: label } map, with one selected. */
+function options(names, selected = null) {
+  return Object.entries(names)
+    .map(([value, label]) => `<option value="${value}"${value === selected ? " selected" : ""}>${esc(label)}</option>`)
+    .join("");
+}
+
+/** A "YYYY-MM-DD" date as a local Date (new Date("YYYY-MM-DD") would read it as UTC midnight). */
+function parseIsoDate(iso) {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+/** Today as "YYYY-MM-DD" in the viewer's time zone. */
+function todayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** "9 Dec 2026", or a dash for no date. */
+function formatDate(iso) {
+  if (!iso) return "—";
+  return parseIsoDate(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** The gap between two dates in words: "12 days", "5 months", "3.5 years". */
+function spanText(from, to) {
+  const days = Math.round(Math.abs(to - from) / 86_400_000);
+  if (days < 45) return `${days} day${days === 1 ? "" : "s"}`;
+  const months = Math.round(days / 30.44);
+  if (months < 24) return `${months} months`;
+  return `${(days / 365.25).toFixed(1)} years`;
+}
+
+/** "today", "5 months ago", or "" for no date. */
+function agoText(iso) {
+  if (!iso) return "";
+  const date = parseIsoDate(iso), today = parseIsoDate(todayIso());
+  return date >= today ? "today" : `${spanText(date, today)} ago`;
+}
+
+/** "every 12 months" as "every year", and so on. */
+function monthsText(months) {
+  if (months % 12 === 0) return months === 12 ? "every year" : `every ${months / 12} years`;
+  return months === 1 ? "every month" : `every ${months} months`;
+}
+
+/** Open the details panel for a pipe and load its record. Keyboard users get focus moved into the panel. */
+function openPipeDetails(pipeId, { fromKeyboard = false } = {}) {
+  if (state.pipeDetail !== pipeId) {
+    state.pipeRecord = null;
+    state.pipeRecordError = null;
+    state.pipeEditingDetails = false;
+    setPipeError("");
+  }
+  state.pipeDetail = pipeId;
+  $("#pipe-card").hidden = false;
+  draw(); // highlight the pipe on the map
+  renderPipeDetails();
+  loadPipeRecord();
+  if (fromKeyboard) $("#pd-title").focus({ preventScroll: true });
+  $("#pipe-card").scrollIntoView({ block: "nearest", behavior: REDUCED_MOTION ? "auto" : "smooth" });
+}
+
+/** Close the details panel; with returnFocus, keyboard focus goes back to the pipe on the map. */
+function closePipeDetails({ returnFocus = false } = {}) {
+  const pipeId = state.pipeDetail;
+  if (!pipeId) return;
+  state.pipeDetail = null;
+  state.pipeRecord = null;
+  state.pipeRecordError = null;
+  state.pipeEditingDetails = false;
+  $("#pipe-card").hidden = true;
+  draw();
+  if (returnFocus) [...$("#network").querySelectorAll("[data-key]")].find((el) => el.dataset.key === `pipe:${pipeId}`)?.focus();
+}
+
+/** Fetch the open pipe's record and show it. Does nothing when no pipe is open. */
+async function loadPipeRecord() {
+  const pipeId = state.pipeDetail;
+  if (!pipeId) return;
+  try {
+    const record = await api(`/api/pipes/${encodeURIComponent(pipeId)}/record`);
+    if (state.pipeDetail !== pipeId) return; // another pipe was opened meanwhile
+    state.pipeRecord = record;
+    state.pipeRecordError = null;
+  } catch (error) {
+    if (state.pipeDetail !== pipeId) return;
+    state.pipeRecordError = error.message === "Not Found"
+      ? "Pipe records are not available on this server."
+      : `Could not load the pipe record: ${error.message}`;
+  }
+  renderPipeDetails();
+}
+
+/** Show or clear the panel's error line. */
+function setPipeError(message) {
+  $("#pd-error").textContent = message;
+  $("#pd-error").hidden = !message;
+}
+
+/** Redraw the whole panel for the open pipe: heading, live leak status and its record. */
+function renderPipeDetails() {
+  const pipe = state.pipes.get(state.pipeDetail);
+  if (!pipe || state.editing) return;
+  $("#pd-title").textContent = pipe.label;
+  $("#pd-facts").textContent =
+    `${pipe.pipe_id} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} · ` +
+    `from ${sensorName(pipe.start_sensor_id)} to ${sensorName(pipe.end_sensor_id)}`;
+  renderPipeLive();
+  renderPipeRecord();
+}
+
+/** Live status from the leak feed: leaks running on this pipe, a coverage gap, and its leak count. Called every second. */
+function renderPipeLive() {
+  const pipe = state.pipes.get(state.pipeDetail);
+  if (!pipe || state.editing) return;
+  const leaks = (state.leaks?.active ?? []).filter((leak) => leak.location.pipe_id === pipe.pipe_id);
+  const count = state.leaks?.leak_counts?.[pipe.pipe_id] ?? 0;
+  const parts = [];
+  if (leaks.length) {
+    const lpm = leaks.reduce((sum, leak) => sum + leak.flow_lpm, 0);
+    parts.push(
+      `<div class="banner leak">Leaking now: ${leaks.length} active leak${leaks.length === 1 ? "" : "s"}, ${lpm.toFixed(1)} L/min` +
+        "<small>Click the red dot on the map to repair it; the repair is logged below automatically.</small></div>",
+    );
+  }
+  if (pipe.covered === false) {
+    parts.push('<div class="banner unheard">Not monitored<small>No two working sensors bracket this pipe, so a leak here could go unheard.</small></div>');
+  }
+  parts.push(
+    `<p class="muted small">${count ? `${count} simulated leak${count === 1 ? "" : "s"}` : "No simulated leaks"} on this pipe since the totals were last reset.</p>`,
+  );
+  const box = $("#pd-live");
+  const html = parts.join("");
+  if (box.dataset.html !== html) { // only touch the DOM on a change, so screen readers aren't re-read the same text
+    box.innerHTML = html;
+    box.dataset.html = html;
+  }
+}
+
+/** The record part of the panel: key dates, asset details (or their edit form) and the maintenance history. */
+function renderPipeRecord() {
+  const box = $("#pd-record");
+  const record = state.pipeRecord;
+  if (!record || state.pipeRecordError) {
+    box.dataset.pipe = "";
+    box.innerHTML = `<p class="muted small">${esc(state.pipeRecordError ?? "Loading the pipe record…")}</p>`;
+    return;
+  }
+  if (box.dataset.pipe !== record.pipe_id) buildPipeRecordSkeleton(box, record.pipe_id); // keeps a half-typed log entry otherwise
+  const due = record.next_inspection_due;
+  const today = parseIsoDate(todayIso());
+  const dueText = !due ? "add an install date" : record.inspection_overdue
+    ? `overdue by ${spanText(parseIsoDate(due), today)}`
+    : `in ${spanText(today, parseIsoDate(due))}`;
+  $("#pd-dates").innerHTML =
+    `<div title="The latest repair, replacement, flushing or other hands-on work"><span>Last maintained</span>` +
+    `<strong>${record.last_maintained ? formatDate(record.last_maintained) : "Never"}</strong><small>${agoText(record.last_maintained)}</small></div>` +
+    `<div><span>Last inspected</span><strong>${record.last_inspected ? formatDate(record.last_inspected) : "Never"}</strong><small>${agoText(record.last_inspected)}</small></div>` +
+    `<div class="${record.inspection_overdue ? "overdue" : ""}" title="The last inspection (or the install date) plus the inspection interval">` +
+    `<span>Next inspection</span><strong>${formatDate(due)}</strong><small>${dueText}</small></div>`;
+  if (!state.pipeEditingDetails) renderPipeAsset(record);
+  renderPipeHistory(record.entries);
+}
+
+/** Build the parts of the record that stay put while it refreshes, including the form for logging a visit. */
+function buildPipeRecordSkeleton(box, pipeId) {
+  box.dataset.pipe = pipeId;
+  box.innerHTML = `
+    <div class="kpis pd-dates" id="pd-dates"></div>
+    <div id="pd-asset"></div>
+    <h3 class="pd-h">Maintenance history</h3>
+    <ol class="pd-history" id="pd-history"></ol>
+    <details class="pd-add" id="pd-add">
+      <summary>Log maintenance or an inspection</summary>
+      <form id="pd-add-form" class="form">
+        <div class="grid2">
+          <label>Date<input type="date" name="performed_on" required></label>
+          <label>Type<select name="kind">${options(KIND_NAMES, "inspection")}</select></label>
+        </div>
+        <label>What was done or found<input type="text" name="description" maxlength="1000" required placeholder="e.g. Replaced a weeping joint"></label>
+        <div class="grid2">
+          <label>Technician<input type="text" name="technician" maxlength="120"></label>
+          <label>Cost (S$)<input type="number" name="cost_sgd" min="0" step="0.01"></label>
+        </div>
+        <label>Condition afterwards<select name="condition_after"><option value="">Unchanged</option>${options(CONDITION_NAMES)}</select></label>
+        <button type="submit" class="primary">Add to the history</button>
+      </form>
+    </details>`;
+  const date = box.querySelector('[name="performed_on"]');
+  date.value = date.max = todayIso();
+}
+
+/** The asset facts: condition, install date and age, size, rating, inspection interval, notes. */
+function renderPipeAsset(record) {
+  const d = record.details;
+  const unknown = '<span class="muted">Unknown</span>';
+  $("#pd-asset").innerHTML = `
+    <div class="pd-subhead">
+      <h3 class="pd-h">Asset record${record.demo_details ? ' <span class="tag demo" title="Made-up starting values for the demo. Edit them to record the real pipe.">demo data</span>' : ""}</h3>
+      <button type="button" class="small" data-action="edit-details">Edit</button>
+    </div>
+    <dl class="facts">
+      <dt>Condition</dt><dd><span class="cond ${esc(d.condition)}">${CONDITION_NAMES[d.condition] ?? esc(d.condition)}</span></dd>
+      <dt>Installed</dt><dd>${d.installed_on ? `${formatDate(d.installed_on)} · ${record.age_years} years old` : unknown}</dd>
+      <dt>Diameter</dt><dd>${d.diameter_mm ? `${d.diameter_mm} mm` : unknown}</dd>
+      <dt>Pressure rating</dt><dd>${d.pressure_rating_bar ? `${d.pressure_rating_bar} bar` : unknown}</dd>
+      <dt>Inspection</dt><dd>${monthsText(d.inspection_interval_months)}</dd>
+      <dt>Leak repairs</dt><dd>${record.leak_repairs}</dd>
+      ${d.notes ? `<dt>Notes</dt><dd class="pd-notes">${esc(d.notes)}</dd>` : ""}
+    </dl>`;
+}
+
+/** The edit form for the asset facts. */
+function renderPipeAssetForm() {
+  const d = state.pipeRecord.details;
+  $("#pd-asset").innerHTML = `
+    <form id="pd-asset-form" class="form">
+      <h3 class="pd-h">Edit asset record</h3>
+      <div class="grid2">
+        <label>Installed on<input type="date" name="installed_on" value="${esc(d.installed_on ?? "")}" max="${todayIso()}"></label>
+        <label>Condition<select name="condition">${options(CONDITION_NAMES, d.condition)}</select></label>
+        <label>Diameter (mm)<input type="number" name="diameter_mm" min="6" max="1000" step="1" value="${d.diameter_mm ?? ""}"></label>
+        <label>Pressure rating (bar)<input type="number" name="pressure_rating_bar" min="0.1" max="100" step="0.1" value="${d.pressure_rating_bar ?? ""}"></label>
+        <label>Inspect every (months)<input type="number" name="inspection_interval_months" min="1" max="120" step="1" required value="${d.inspection_interval_months}"></label>
+      </div>
+      <label>Notes<textarea name="notes" rows="3" maxlength="2000">${esc(d.notes)}</textarea></label>
+      <div class="row"><button type="submit" class="small primary">Save</button><button type="button" class="small" data-action="cancel-details">Cancel</button></div>
+    </form>`;
+  $('#pd-asset-form [name="installed_on"]').focus();
+}
+
+/** The maintenance history, newest first, each entry with a delete button. */
+function renderPipeHistory(entries) {
+  $("#pd-history").innerHTML = entries.length
+    ? entries
+        .map((e) => {
+          const kind = KIND_NAMES[e.kind] ?? e.kind;
+          const [sourceTag, sourceTitle] = SOURCE_TAGS[e.source] ?? [];
+          const extra = [e.technician && esc(e.technician), e.cost_sgd != null && `S$${e.cost_sgd.toFixed(2)}`].filter(Boolean);
+          return `<li class="pd-entry">
+            <div class="pd-entry-head">
+              <span class="tag kind-${esc(e.kind)}">${esc(kind)}</span>
+              <time datetime="${esc(e.performed_on)}">${formatDate(e.performed_on)}</time>
+              ${sourceTag ? `<span class="tag source" title="${sourceTitle}">${sourceTag}</span>` : ""}
+              <button type="button" class="close-button small-x" data-action="delete-entry" data-entry="${e.entry_id}"
+                aria-label="Delete the ${esc(kind.toLowerCase())} of ${formatDate(e.performed_on)}" title="Delete this entry">×</button>
+            </div>
+            <p>${esc(e.description)}</p>
+            ${extra.length ? `<p class="muted small">${extra.join(" · ")}</p>` : ""}
+          </li>`;
+        })
+        .join("")
+    : '<li class="muted small">Nothing logged yet.</li>';
+}
+
+/** Send a change to the open pipe's record and show the updated record; false if it failed. */
+async function changePipeRecord(method, path, body = null) {
+  const pipeId = state.pipeDetail;
+  setPipeError("");
+  try {
+    const record = await api(`/api/pipes/${encodeURIComponent(pipeId)}/${path}`, {
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (state.pipeDetail !== pipeId) return false;
+    state.pipeRecord = record;
+    return true;
+  } catch (error) {
+    setPipeError(`Could not save: ${error.message}`);
+    return false;
+  }
+}
+
+/** Save the asset form. */
+async function savePipeAsset(form) {
+  const f = new FormData(form);
+  const number = (name) => (f.get(name) === "" ? null : Number(f.get(name)));
+  const saved = await changePipeRecord("PUT", "record", {
+    installed_on: f.get("installed_on") || null,
+    diameter_mm: number("diameter_mm"),
+    pressure_rating_bar: number("pressure_rating_bar"),
+    condition: f.get("condition"),
+    inspection_interval_months: Number(f.get("inspection_interval_months")),
+    notes: f.get("notes").trim(),
+  });
+  if (!saved) return;
+  state.pipeEditingDetails = false;
+  renderPipeRecord();
+  $('#pd-asset [data-action="edit-details"]')?.focus();
+}
+
+/** Log a visit from the history form, then clear the form for the next one. */
+async function addPipeMaintenance(form) {
+  const f = new FormData(form);
+  const saved = await changePipeRecord("POST", "maintenance", {
+    performed_on: f.get("performed_on"),
+    kind: f.get("kind"),
+    description: f.get("description").trim(),
+    technician: f.get("technician").trim(),
+    cost_sgd: f.get("cost_sgd") === "" ? null : Number(f.get("cost_sgd")),
+    condition_after: f.get("condition_after") || null,
+  });
+  if (!saved) return;
+  form.reset();
+  form.elements.performed_on.value = todayIso();
+  renderPipeRecord();
+}
+
+/** Delete a history entry after a confirmation. */
+async function deletePipeMaintenance(entryId) {
+  const entry = state.pipeRecord?.entries.find((e) => e.entry_id === entryId);
+  if (!entry) return;
+  const kind = (KIND_NAMES[entry.kind] ?? entry.kind).toLowerCase();
+  if (!window.confirm(`Delete the ${kind} of ${formatDate(entry.performed_on)} from this pipe's history? This can't be undone.`)) return;
+  if (await changePipeRecord("DELETE", `maintenance/${entryId}`)) {
+    renderPipeRecord();
+    $("#pd-title").focus({ preventScroll: true }); // its button is gone, so keep keyboard focus in the panel
+  }
+}
+
+/** Wire up the panel: close (button or Esc), simulate here, edit, log and delete. */
+function setupPipeDetails() {
+  const card = $("#pipe-card");
+  $("#pd-close").addEventListener("click", () => closePipeDetails({ returnFocus: true }));
+  card.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.target.closest("form")) return; // Esc in a form must not lose what was typed
+    event.preventDefault();
+    closePipeDetails({ returnFocus: true });
+  });
+  $("#pd-simulate").addEventListener("click", () => {
+    const pipe = state.pipes.get(state.pipeDetail);
+    if (!pipe) return;
+    const a = state.sensors.get(pipe.start_sensor_id), b = state.sensors.get(pipe.end_sensor_id);
+    runAtPipe(pipe, { point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); // the middle of the pipe
+  });
+  card.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    if (button.dataset.action === "edit-details" && state.pipeRecord) {
+      state.pipeEditingDetails = true;
+      renderPipeAssetForm();
+    } else if (button.dataset.action === "cancel-details") {
+      state.pipeEditingDetails = false;
+      renderPipeRecord();
+      $('#pd-asset [data-action="edit-details"]')?.focus();
+    } else if (button.dataset.action === "delete-entry") {
+      deletePipeMaintenance(Number(button.dataset.entry));
+    }
+  });
+  card.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (event.target.id === "pd-asset-form") savePipeAsset(event.target);
+    else if (event.target.id === "pd-add-form") addPipeMaintenance(event.target);
+  });
+}
+
 /** Start the dashboard: load the network and model, wire up the controls, and start the live feed. */
 async function main() {
   setupTabs();
@@ -2648,6 +3035,7 @@ async function main() {
     if (state.markers?.pendingId) state.repairedIds.add(state.markers.pendingId);
     clearEventMarkers();
     loadLeaks();
+    loadPipeRecord(); // each repair was logged as maintenance on its pipe
   });
   loadLeaks();
   setInterval(loadLeaks, 1000);
@@ -2668,6 +3056,7 @@ async function main() {
   $("#auto-toggle").addEventListener("change", (event) => setAuto(event.target.checked));
   $("#auto-interval").addEventListener("change", () => setAuto($("#auto-toggle").checked));
   setupEditor();
+  setupPipeDetails();
   loadModelInfo();
   // The Recordings panel announces a retrained model, so the line above stays current.
   document.addEventListener("model-retrained", loadModelInfo);
