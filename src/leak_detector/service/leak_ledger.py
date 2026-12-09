@@ -34,6 +34,11 @@ class LeakLedger:
         """Leak flow in L/min for a simulated intensity (0.5 to 15 L/min, a demo guess)."""
         return round(0.5 + 14.5 * intensity, 1)
 
+    @staticmethod
+    def intensity_for(flow_lpm: float) -> float:
+        """The simulated intensity (0 to 1) behind a leak flow: ``flow_for`` the other way round."""
+        return min(1.0, max(0.0, (flow_lpm - 0.5) / 14.5))
+
     def add(  # noqa: PLR0917 - every field of a new leak
         self,
         leak_id: str,

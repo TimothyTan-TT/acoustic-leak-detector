@@ -1,5 +1,8 @@
+import math
+
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
 from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.analysis.sensor_fault_report import SensorFaultReport
 from leak_detector.domain.pipe_run import PipeRun
@@ -12,6 +15,7 @@ class FakeAnalysisGateway:
 
     def __init__(self) -> None:
         self.summary_calls = 0
+        self.listen_calls: list[ScenarioPlan] = []
 
     def analyse(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> AcousticAnalysis:
         position = run.position_of(plan.location)
@@ -40,6 +44,20 @@ class FakeAnalysisGateway:
             spectra={primary: [-60.0] * 6, secondary: [-62.0] * 6},
             loudness_alarm=is_leak or bool(plan.background),
             loudest_level_dbfs=-30.0 if is_leak else -45.0,
+        )
+
+    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> LeakSound:
+        # A tone, louder at the sensor nearer the leak and louder for a bigger leak.
+        self.listen_calls.append(plan)
+        n = round(duration_s * 8000)
+        near_start = run.position_of(plan.location) <= run.length_m / 2
+        loud, quiet = 0.1 + 0.4 * plan.intensity, 0.05 + 0.2 * plan.intensity
+        start_level, end_level = (loud, quiet) if near_start else (quiet, loud)
+        tone = [math.sin(2 * math.pi * 1000 * i / 8000) for i in range(n)]
+        return LeakSound(
+            sample_rate_hz=8000,
+            sensor_ids=(run.start_sensor_id, run.end_sensor_id),
+            channels=([start_level * v for v in tone], [end_level * v for v in tone]),
         )
 
     def summarise(self, event_id: str) -> EventSummary:

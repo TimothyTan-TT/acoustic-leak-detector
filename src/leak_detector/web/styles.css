@@ -458,6 +458,19 @@ body[data-view="pipe"] .side, body[data-view="pipe"] .live-grid { display: none;
 .pd-leaks { list-style: none; margin: 8px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .pd-leaks li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 0.85rem; }
 .pd-leaks button.small { margin-left: 0; flex-shrink: 0; }
+.pd-leak-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.pd-leaks button[aria-current="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+.pd-listen { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 12px; margin: 0 0 10px; background: #131920; }
+.pd-listen p.muted { margin: 0 0 8px; line-height: 1.4; }
+.pd-listen-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.pd-listen-row > button.small { margin-left: 0; min-width: 92px; flex-shrink: 0; }
+.pd-listen-row button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pd-wave { flex: 1; min-width: 240px; }
+.pd-wave-box { position: relative; overflow: hidden; border-radius: 6px; }
+.pd-wave canvas { width: 100%; height: 56px; background: #0f1419; display: block; }
+.pd-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--text); opacity: 0.85; pointer-events: none; }
+.pd-volume { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 0.8rem; color: var(--muted); }
+.pd-volume input { width: 120px; }
 .close-button { background: none; border: 1px solid transparent; color: var(--muted); font-size: 1.2rem; line-height: 1; padding: 2px 8px; }
 .close-button:hover { color: var(--text); border-color: var(--line); }
 .close-button.small-x { font-size: 1rem; padding: 0 6px; margin-left: auto; }

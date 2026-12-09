@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from leak_detector.analysis.event_summary import EventSummary
 from leak_detector.analysis.model_description import ModelDescription
@@ -6,6 +6,7 @@ from leak_detector.api.http_errors import HttpErrors
 from leak_detector.api.network_view import NetworkView
 from leak_detector.api.sensor_status_update import SensorStatusUpdate
 from leak_detector.api.tap_state_update import TapStateUpdate
+from leak_detector.api.wav_encoder import WavEncoder
 from leak_detector.building.demo_building_factory import DemoBuildingFactory
 from leak_detector.building.layout_parameters import LayoutParameters
 from leak_detector.domain.building_layout import BuildingLayout
@@ -109,6 +110,7 @@ class ApiRouterFactory:
 
         self._add_live_routes(router)
         self._add_pump_routes(router, service)
+        self._add_sound_route(router, service)
 
         @router.get("/model")
         def get_model() -> ModelDescription:
@@ -116,6 +118,29 @@ class ApiRouterFactory:
             return service.describe_model()
 
         return router
+
+    @staticmethod
+    def _add_sound_route(router: APIRouter, service: MonitoringService) -> None:
+        """The route to listen to an active leak."""
+
+        @router.get(
+            "/leaks/{leak_id}/sound",
+            response_class=Response,
+            responses={200: {"content": {"audio/wav": {}}, "description": "Stereo WAV, one sensor per channel"}},
+        )
+        def get_leak_sound(leak_id: str) -> Response:
+            """What the two sensors bracketing an active leak hear (simulated): a stereo WAV for looping.
+
+            The left channel is one sensor and the right the other; the ``X-Channel-Sensors`` header names them,
+            left first. 404 for no such active leak, 422 when nothing can hear it.
+            """
+            with HttpErrors.unknown_or_invalid("active leak", leak_id):
+                sound = service.leak_sound(leak_id)
+            return Response(
+                WavEncoder.encode(sound.channels, sound.sample_rate_hz),
+                media_type="audio/wav",
+                headers={"X-Channel-Sensors": ",".join(sound.sensor_ids), "Cache-Control": "no-store"},
+            )
 
     @staticmethod
     def _add_pump_routes(router: APIRouter, service: MonitoringService) -> None:

@@ -65,17 +65,19 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json" },
     ...options,
   });
-  if (!response.ok) {
-    let detail = `${response.status} ${response.statusText}`;
-    try {
-      const body = await response.json();
-      if (body.detail) detail = typeof body.detail === "string" ? body.detail : readableDetail(body.detail);
-    } catch {
-      /* keep status text */
-    }
-    throw new Error(detail);
-  }
+  if (!response.ok) throw new Error(await errorDetail(response));
   return response.status === 204 ? null : response.json();
+}
+
+/** The message in a failed response: the API's `detail`, else the HTTP status. */
+async function errorDetail(response) {
+  try {
+    const body = await response.json();
+    if (body.detail) return typeof body.detail === "string" ? body.detail : readableDetail(body.detail);
+  } catch {
+    /* not JSON: keep the status text */
+  }
+  return `${response.status} ${response.statusText}`;
 }
 
 /** Create an SVG element with attributes, optionally appending it to a parent. */
@@ -2768,6 +2770,7 @@ function openPipePage(pipeId, { updateUrl = true } = {}) {
 
 /** Forget the open pipe (showView calls this when another tab or the map is shown). */
 function leavePipePage() {
+  closeListen();
   document.title = PAGE_TITLE;
   state.pipeDetail = null;
   state.pipeRecord = null;
@@ -2859,10 +2862,14 @@ function renderPipeLive() {
     const rows = leaks
       .map((leak) => {
         const where = `${leak.location.offset_m.toFixed(1)} m from ${sensorName(pipe.start_sensor_id)}`;
+        const listening = listen.leakId === leak.leak_id;
         return `<li><span>${esc(where)} · ${leak.flow_lpm.toFixed(1)} L/min · running ${durationText(leakMinutes(leak))}` +
-          `${leak.work_order ? ` · ${esc(leak.work_order)}` : ""}</span>` +
+          `${leak.work_order ? ` · ${esc(leak.work_order)}` : ""}${leak.flowing === false ? " · no water, silent" : ""}</span>` +
+          `<span class="pd-leak-actions">` +
+          `<button type="button" class="small" data-action="listen-leak" data-leak="${esc(leak.leak_id)}" ` +
+          `aria-label="Listen to the leak ${esc(where)}"${listening ? ' aria-current="true"' : ""}>🔊 Listen</button>` +
           `<button type="button" class="small" data-action="repair-leak" data-leak="${esc(leak.leak_id)}" ` +
-          `aria-label="Repair the leak ${esc(where)}">Repair</button></li>`;
+          `aria-label="Repair the leak ${esc(where)}">Repair</button></span></li>`;
       })
       .join("");
     parts.push(
@@ -2876,16 +2883,218 @@ function renderPipeLive() {
   parts.push(
     `<p class="muted small">${count ? `${count} simulated leak${count === 1 ? "" : "s"}` : "No simulated leaks"} on this pipe since the totals were last reset.</p>`,
   );
+  // The leak being listened to was repaired (here or on the map): stop its sound.
+  if (listen.leakId && !leaks.some((leak) => leak.leak_id === listen.leakId)) closeListen("The leak was repaired, so it has gone quiet.");
   const box = $("#pd-live");
   const html = parts.join("");
   if (box.dataset.html === html) return; // only touch the DOM on a change
-  const focusedLeak = box.contains(document.activeElement) ? document.activeElement.dataset.leak : null;
+  const focused = box.contains(document.activeElement) ? document.activeElement : null;
   box.innerHTML = html;
   box.dataset.html = html;
-  if (focusedLeak) { // the running times tick every second: keep keyboard focus on the same Repair button
-    const again = [...box.querySelectorAll("[data-leak]")].find((el) => el.dataset.leak === focusedLeak);
+  if (focused?.dataset.leak) { // the running times tick every second: keep keyboard focus on the same button
+    const again = [...box.querySelectorAll("[data-leak]")]
+      .find((el) => el.dataset.leak === focused.dataset.leak && el.dataset.action === focused.dataset.action);
     (again ?? $("#pd-title")).focus({ preventScroll: true });
   }
+}
+
+// ---- Listening to a leak: the sound its two sensors hear, synthesised by the server as a stereo WAV ----
+
+const listen = {
+  leakId: null, // the leak whose sound is loaded
+  ctx: null, // one AudioContext for the page, made on the first click (browsers only allow sound after one)
+  gain: null,
+  buffer: null, // stereo: left = sensors[0], right = sensors[1]
+  mono: [], // each sensor on its own, played in both ears
+  sensors: [],
+  source: null,
+  playing: null, // "0", "1" or "both" while playing
+  startedAt: 0,
+  frame: 0,
+};
+
+/** Fetch a leak's sound and show its player: one row per sensor, with a waveform and a Play button. */
+async function openListen(leakId) {
+  stopSound();
+  listen.leakId = leakId;
+  listen.buffer = null;
+  const box = $("#pd-listen");
+  box.hidden = false;
+  box.innerHTML = '<p class="muted small">Synthesising what the sensors hear…</p>';
+  renderPipeLive(); // mark its Listen button
+  try {
+    const response = await fetch(`/api/leaks/${encodeURIComponent(leakId)}/sound`);
+    if (!response.ok) throw new Error(await errorDetail(response));
+    const sensors = (response.headers.get("X-Channel-Sensors") ?? "").split(",").filter(Boolean);
+    if (!listen.ctx) {
+      listen.ctx = new AudioContext();
+      listen.gain = listen.ctx.createGain();
+      listen.gain.connect(listen.ctx.destination);
+    }
+    const buffer = await listen.ctx.decodeAudioData(await response.arrayBuffer());
+    if (listen.leakId !== leakId) return; // another leak was picked meanwhile
+    listen.buffer = buffer;
+    listen.sensors = sensors.length === buffer.numberOfChannels ? sensors : [...Array(buffer.numberOfChannels).keys()].map((i) => `Channel ${i + 1}`);
+    listen.mono = listen.sensors.map((_, i) => {
+      const mono = listen.ctx.createBuffer(1, buffer.length, buffer.sampleRate);
+      mono.copyToChannel(buffer.getChannelData(i), 0);
+      return mono;
+    });
+    renderListen();
+  } catch (error) {
+    if (listen.leakId !== leakId) return;
+    box.innerHTML = `<p class="error">Could not play this leak: ${esc(error.message)}</p>` +
+      '<button type="button" class="small" data-action="close-listen">Close</button>';
+  }
+}
+
+/** The player: a row per sensor (louder one marked), a stereo button and a volume slider. */
+function renderListen() {
+  const leak = (state.leaks?.active ?? []).find((l) => l.leak_id === listen.leakId);
+  const pipe = state.pipes.get(state.pipeDetail);
+  const levels = listen.mono.map((b) => rms(b.getChannelData(0)));
+  const louder = levels[0] >= levels[1] ? 0 : 1;
+  const peak = Math.max(1e-6, ...listen.mono.map((b) => peakOf(b.getChannelData(0))));
+  const distance = (id) => { // metres from the leak, when the sensor is an end of this pipe
+    if (!leak || !pipe) return null;
+    if (id === pipe.start_sensor_id) return leak.location.offset_m;
+    if (id === pipe.end_sensor_id) return pipe.length_m - leak.location.offset_m;
+    return null; // a sensor further along, standing in for an offline one
+  };
+  const rows = listen.sensors.map((id, i) => {
+    const metres = distance(id);
+    const note = [metres != null ? `${metres.toFixed(1)} m from the leak` : "", i === louder ? "hears it louder" : ""].filter(Boolean).join(", ");
+    return `<div class="pd-listen-row">
+      <button type="button" class="small" data-action="play-sound" data-channel="${i}" aria-pressed="false">▶ Play</button>
+      <div class="pd-wave">
+        <div class="wave-title"><span class="dot" style="background:${i === louder ? "#f85149" : "#e3b341"}"></span>${esc(sensorName(id))}${note ? ` · ${note}` : ""}</div>
+        <div class="pd-wave-box"><canvas data-channel="${i}"></canvas><span class="pd-playhead" data-channel="${i}" hidden></span></div>
+      </div>
+    </div>`;
+  }).join("");
+  const stereo = listen.sensors.length === 2
+    ? `<button type="button" class="small" data-action="play-sound" data-channel="both" aria-pressed="false">▶ Both sensors (stereo)</button>
+       <span class="muted small">Left ear ${esc(listen.sensors[0])}, right ear ${esc(listen.sensors[1])}: use headphones.</span>`
+    : "";
+  $("#pd-listen").innerHTML = `
+    <div class="pd-subhead">
+      <h3 class="pd-h" id="pd-listen-title">Listen to the leak${leak ? ` ${leak.location.offset_m.toFixed(1)} m along this pipe` : ""}</h3>
+      <button type="button" class="close-button" data-action="close-listen" aria-label="Stop and close the player" title="Stop and close">×</button>
+    </div>
+    <p class="muted small">What each sensor's microphone picks up, played at its true level and looped: a bigger leak is louder, and so
+      is the sensor nearer to it. It is simulated sound from the demo's synthesizer, not a recording.</p>
+    ${rows}
+    <div class="row pd-listen-row">${stereo}
+      <label class="pd-volume">Volume <input type="range" id="pd-volume" min="0" max="3" step="0.1" value="${listen.gain.gain.value}"></label>
+    </div>`;
+  for (const canvas of $("#pd-listen").querySelectorAll("canvas")) {
+    const i = Number(canvas.dataset.channel);
+    drawEnvelope(canvas, listen.mono[i].getChannelData(0), i === louder ? "#f85149" : "#e3b341", peak);
+  }
+}
+
+/** Root mean square of a block of samples: how loud it is. */
+function rms(samples) {
+  let sum = 0;
+  for (const v of samples) sum += v * v;
+  return Math.sqrt(sum / Math.max(1, samples.length));
+}
+
+/** The largest absolute sample. */
+function peakOf(samples) {
+  let peak = 0;
+  for (const v of samples) peak = Math.max(peak, Math.abs(v));
+  return peak;
+}
+
+/** Draw a long sound as its envelope (lowest and highest sample in each pixel column), scaled to `peak`. */
+function drawEnvelope(canvas, samples, colour, peak) {
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 480;
+  const height = canvas.clientHeight || 56;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  ctx.fillStyle = colour;
+  const perColumn = samples.length / width;
+  const half = height / 2 - 2;
+  for (let x = 0; x < width; x++) {
+    let lo = 0, hi = 0;
+    const end = Math.min(samples.length, Math.floor((x + 1) * perColumn));
+    for (let i = Math.floor(x * perColumn); i < end; i++) {
+      if (samples[i] < lo) lo = samples[i];
+      if (samples[i] > hi) hi = samples[i];
+    }
+    const top = height / 2 - (hi / peak) * half;
+    ctx.fillRect(x, top, 1, Math.max(1, ((hi - lo) / peak) * half));
+  }
+}
+
+/** Play one sensor (in both ears) or both in stereo, looping; the same button again stops it. */
+function playSound(channel) {
+  if (!listen.buffer) return;
+  const again = listen.playing === channel;
+  stopSound();
+  if (again) return;
+  const source = listen.ctx.createBufferSource();
+  source.buffer = channel === "both" ? listen.buffer : listen.mono[Number(channel)];
+  source.loop = true;
+  source.connect(listen.gain);
+  listen.ctx.resume();
+  source.start();
+  listen.source = source;
+  listen.playing = channel;
+  listen.startedAt = listen.ctx.currentTime;
+  for (const button of $("#pd-listen").querySelectorAll('[data-action="play-sound"]')) {
+    const on = button.dataset.channel === channel;
+    button.setAttribute("aria-pressed", String(on));
+    button.textContent = on ? "■ Stop" : button.dataset.channel === "both" ? "▶ Both sensors (stereo)" : "▶ Play";
+  }
+  for (const head of $("#pd-listen").querySelectorAll(".pd-playhead")) {
+    head.hidden = REDUCED_MOTION || !(channel === "both" || head.dataset.channel === channel);
+  }
+  if (!REDUCED_MOTION) listen.frame = requestAnimationFrame(movePlayheads);
+}
+
+/** Move the playhead along the waveform as the loop plays. */
+function movePlayheads() {
+  if (!listen.playing) return;
+  const fraction = ((listen.ctx.currentTime - listen.startedAt) % listen.buffer.duration) / listen.buffer.duration;
+  for (const head of $("#pd-listen").querySelectorAll(".pd-playhead:not([hidden])")) {
+    head.style.transform = `translateX(${fraction * head.parentElement.clientWidth}px)`;
+  }
+  listen.frame = requestAnimationFrame(movePlayheads);
+}
+
+/** Stop whatever is playing and reset the Play buttons. */
+function stopSound() {
+  cancelAnimationFrame(listen.frame);
+  try {
+    listen.source?.stop();
+  } catch {
+    /* never started */
+  }
+  listen.source = null;
+  listen.playing = null;
+  for (const button of document.querySelectorAll('#pd-listen [data-action="play-sound"]')) {
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = button.dataset.channel === "both" ? "▶ Both sensors (stereo)" : "▶ Play";
+  }
+  for (const head of document.querySelectorAll("#pd-listen .pd-playhead")) head.hidden = true;
+}
+
+/** Stop the sound and close the player, optionally leaving a short note in its place. */
+function closeListen(note = "") {
+  stopSound();
+  const wasOpen = listen.leakId !== null;
+  listen.leakId = null;
+  listen.buffer = null;
+  listen.mono = [];
+  const box = $("#pd-listen");
+  if (!box) return;
+  box.innerHTML = wasOpen && note ? `<p class="muted small">${esc(note)}</p>` : "";
+  box.hidden = !(wasOpen && note);
 }
 
 /** The record part of the page: key dates, asset details (or their edit form) and the maintenance history. */
@@ -3097,6 +3306,14 @@ function setupPipePage() {
     if (button.dataset.action === "repair-leak") {
       button.disabled = true;
       repairLeak(button.dataset.leak);
+    } else if (button.dataset.action === "listen-leak") {
+      openListen(button.dataset.leak);
+    } else if (button.dataset.action === "play-sound") {
+      playSound(button.dataset.channel);
+    } else if (button.dataset.action === "close-listen") {
+      closeListen();
+      $("#pd-title").focus({ preventScroll: true });
+      renderPipeLive();
     } else if (button.dataset.action === "edit-details" && state.pipeRecord) {
       state.pipeEditingDetails = true;
       renderPipeAssetForm();
@@ -3107,6 +3324,9 @@ function setupPipePage() {
     } else if (button.dataset.action === "delete-entry") {
       deletePipeMaintenance(Number(button.dataset.entry));
     }
+  });
+  page.addEventListener("input", (event) => {
+    if (event.target.id === "pd-volume" && listen.gain) listen.gain.gain.value = Number(event.target.value);
   });
   page.addEventListener("submit", (event) => {
     event.preventDefault();

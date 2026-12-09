@@ -49,6 +49,21 @@ def test_leak_is_found_near_the_right_sensor(gateway: LeakAnalysisGateway, netwo
     assert summary.summary
 
 
+def test_listening_gives_full_rate_sound_louder_at_the_nearer_sensor(
+    gateway: LeakAnalysisGateway, network: PipeNetwork
+) -> None:
+    scenario = plan(EventType.LEAK, offset_m=1.0, intensity=0.6)  # 1 m from L2-E1
+    run = network.run_for(scenario.location)
+    assert run is not None
+    sound = gateway.listen(scenario, run, duration_s=2.5)  # longer than one synthesised clip
+    assert sound.sensor_ids == ("L2-E1", "L2-E2")
+    assert sound.sample_rate_hz == 8000
+    assert len(sound.channels[0]) == len(sound.channels[1]) == 20000
+    near, far = (sum(v * v for v in channel) for channel in sound.channels)
+    assert near > far
+    assert all(-1.0 <= v <= 1.0 for v in sound.channels[0])
+
+
 def test_fan_is_a_false_alarm(gateway: LeakAnalysisGateway, network: PipeNetwork) -> None:
     scenario = plan(EventType.FAN, intensity=0.6)
     run = network.run_for(scenario.location)

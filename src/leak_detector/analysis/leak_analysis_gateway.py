@@ -15,6 +15,7 @@ from leak_analysis import (
 from leak_detector.analysis.acoustic_analysis import AcousticAnalysis
 from leak_detector.analysis.background_noise_mixer import BackgroundNoiseMixer
 from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.loudness_alarm import LoudnessAlarm
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.analysis.octave_spectrum import OctaveSpectrum
@@ -73,25 +74,7 @@ class LeakAnalysisGateway:
 
         The result is cached so the event can be summarised later.
         """
-        sensors = [
-            SensorPlacement(sensor_id=run.start_sensor_id, position_m=0.0),
-            SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
-        ]
-        spec = self._spec_for(plan, run.position_of(plan.location))
-        event = self._synthesizers[plan.material].synthesize(
-            spec, sensors, event_id=event_id, pipe_id=plan.location.pipe_id
-        )
-        if plan.background:
-            event = event.model_copy(
-                update={
-                    "readings": [
-                        r
-                        if self._is_dead(plan, r.sensor_id)
-                        else r.model_copy(update={"samples": self._mixer.mix(r.samples, plan.background)})
-                        for r in event.readings
-                    ]
-                }
-            )
+        event = self._synthesise(event_id, plan, run)
         result = self._analyzer.analyze(event, include_summary=False)
         with self._lock:
             self._results[event_id] = result
@@ -121,6 +104,24 @@ class LeakAnalysisGateway:
             loudest_level_dbfs=loudest,
         )
 
+    def listen(self, plan: ScenarioPlan, run: PipeRun, duration_s: float) -> LeakSound:
+        """What the run's two end sensors hear for this plan, at full sample rate, for ``duration_s`` seconds.
+
+        The synthesizer makes short clips (one second by default), so several are joined end to end. Nothing is
+        analysed or cached.
+        """
+        needed = max(1, round(duration_s * self._sample_rate_hz))
+        start: list[float] = []
+        end: list[float] = []
+        while len(start) < needed:
+            for reading in self._synthesise("listen", plan, run).readings:
+                (start if reading.sensor_id == run.start_sensor_id else end).extend(reading.samples)
+        return LeakSound(
+            sample_rate_hz=self._sample_rate_hz,
+            sensor_ids=(run.start_sensor_id, run.end_sensor_id),
+            channels=(start[:needed], end[:needed]),
+        )
+
     def summarise(self, event_id: str) -> EventSummary:
         """Plain-language summary of a cached event (Claude if configured, else a template).
 
@@ -147,6 +148,29 @@ class LeakAnalysisGateway:
             class_names=info.class_names,
             n_real_recordings=info.n_real_recordings,
             real_validation_accuracy=info.real_validation_accuracy,
+        )
+
+    def _synthesise(self, event_id: str, plan: ScenarioPlan, run: PipeRun) -> SensorEvent:
+        """What the run's two end sensors hear for this plan, with any building noise mixed in."""
+        sensors = [
+            SensorPlacement(sensor_id=run.start_sensor_id, position_m=0.0),
+            SensorPlacement(sensor_id=run.end_sensor_id, position_m=run.length_m),
+        ]
+        spec = self._spec_for(plan, run.position_of(plan.location))
+        event = self._synthesizers[plan.material].synthesize(
+            spec, sensors, event_id=event_id, pipe_id=plan.location.pipe_id
+        )
+        if not plan.background:
+            return event
+        return event.model_copy(
+            update={
+                "readings": [
+                    r
+                    if self._is_dead(plan, r.sensor_id)
+                    else r.model_copy(update={"samples": self._mixer.mix(r.samples, plan.background)})
+                    for r in event.readings
+                ]
+            }
         )
 
     @staticmethod

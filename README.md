@@ -121,6 +121,12 @@ shows:
   with technician and cost. Log a new entry with the form (it can also update the pipe's
   condition), or delete one.
 - **Live**: active leaks on the pipe, each with a *Repair* button, and how many it has had.
+- **Listen**: press *Listen* on an active leak to hear what each of its two sensors picks
+  up, with a waveform of each. Play one sensor, or both in stereo (left and right ear, best
+  with headphones). The sound loops at its true level, so a bigger leak is louder, and so is
+  the sensor nearer to it. It is simulated by the same synthesizer as the events (see the
+  caveats in [What the AI can and can't do](#what-the-ai-can-and-cant-do)), and it stops
+  when the leak is repaired or you leave the page.
 - **Where it is**: a small locator map of the building with the pipe highlighted.
 
 Repairing a leak on the map adds a *Leak repair* entry to the pipe's history automatically,
@@ -343,6 +349,7 @@ When you add or change an API route, change the engine to match.
 | GET | `/api/events` | Recent events |
 | GET | `/api/model` | Classifier type, validation accuracy and number of real recordings trained on |
 | GET / DELETE | `/api/leaks`, `/api/leaks/{id}` | Active leaks, water lost and leak counts per pipe; repair one or all |
+| GET | `/api/leaks/{id}/sound` | What the leak's two sensors hear: a 4 s stereo WAV (8 kHz, one sensor per channel, named left first in the `X-Channel-Sensors` header); 422 if no sensor can hear it |
 | PUT | `/api/pumps/{id}/duty` | Run this pump and put the other pumps in its set on standby |
 | POST | `/api/pumps/{id}/repair` | Repair a failed pump (back on standby, or running if none is) |
 | PUT | `/api/taps/{id}/state` | `{"state": "auto" \| "on" \| "off"}` |

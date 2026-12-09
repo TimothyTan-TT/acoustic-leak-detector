@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from leak_detector.analysis.analysis_gateway import AnalysisGateway
 from leak_detector.analysis.event_summary import EventSummary
+from leak_detector.analysis.leak_sound import LeakSound
 from leak_detector.analysis.model_description import ModelDescription
 from leak_detector.building.layout_store import LayoutStore
 from leak_detector.domain.building_layout import BuildingLayout
@@ -36,6 +37,8 @@ class MonitoringService:
     """Runs simulated events through the analysis engine and keeps the network state."""
 
     HISTORY_SIZE = 50
+    LISTEN_SECONDS = 4.0
+    """Length of the sound clip of a leak; the browser loops it."""
 
     def __init__(
         self,
@@ -152,6 +155,34 @@ class MonitoringService:
         if repaired and leak is not None:
             self._announce_repairs([leak])
         return repaired
+
+    def leak_sound(self, leak_id: str) -> LeakSound:
+        """What the two sensors bracketing an active leak hear right now (simulated), for listening to it.
+
+        Raises KeyError when there is no such active leak, and ValueError when the leak makes no sound a sensor
+        could pick up: its pipe has no water, or no two working sensors bracket it.
+        """
+        with self._lock:
+            self._sync()
+            leak = next((leak for leak in self._ledger.view().active if leak.leak_id == leak_id), None)
+            if leak is None:
+                raise KeyError(leak_id)
+            if not leak.flowing:
+                raise ValueError(
+                    "This leak's pipe has no water right now (its pumps have failed), so it makes no sound"
+                )
+            run = self._network.run_for(leak.location)
+            if run is None:
+                raise ValueError("No two working sensors bracket this leak, so no sensor can hear it")
+            plan = ScenarioPlan(
+                event_type=EventType.LEAK,
+                location=leak.location,
+                intensity=LeakLedger.intensity_for(leak.flow_lpm),
+                material=self._network.pipe(leak.location.pipe_id).material,
+                tap_id=leak.tap_id,
+            )
+            # Inside the lock: the synthesizers are shared with simulate() and are not thread-safe.
+            return self._gateway.listen(plan, run, self.LISTEN_SECONDS)
 
     def reset_leak_totals(self) -> None:
         """Zero water lost, cost and leak counts while active leaks keep running."""
