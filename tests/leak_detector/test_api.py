@@ -13,6 +13,7 @@ def client(service: MonitoringService) -> TestClient:
 def test_dashboard_and_health(client: TestClient) -> None:
     assert "Acoustic Leak Detector" in client.get("/").text
     assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/guide.js").status_code == 200
     assert client.get("/health").json() == {"status": "ok"}
 
 
