@@ -39,8 +39,16 @@ class PipeSoundLog:
     def observe(self, network: PipeNetwork, leaks: Iterable[ActiveLeak]) -> None:
         """Note every pipe's current state; nothing is stored unless something changed since the last snapshot."""
         snapshot = self._snapshot(network, leaks)
-        if self._snapshots and self._snapshots[-1][1] == snapshot:
-            return
+        if self._snapshots:
+            previous = self._snapshots[-1][1]
+            if previous == snapshot:
+                return
+            # Share every pipe state that did not change with the previous snapshot, so a burst of new leaks costs
+            # one new state per change instead of a copy of every leak in the building each time.
+            snapshot = {
+                pipe_id: previous[pipe_id] if previous.get(pipe_id) == state else state
+                for pipe_id, state in snapshot.items()
+            }
         self._snapshots.append((self._clock(), snapshot))
         self._prune()
 

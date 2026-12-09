@@ -79,7 +79,7 @@ class MonitoringService:
         self._history = EventHistory(self.HISTORY_SIZE)
         self._repair_listeners: list[Callable[[ActiveLeak], None]] = []
         self._lock = threading.Lock()
-        self._sounds.observe(self._network, self._ledger.view().active)  # every pipe is recorded from the start
+        self._sounds.observe(self._network, self._ledger.sounding())  # every pipe is recorded from the start
 
     def add_repair_listener(self, listener: Callable[[ActiveLeak], None]) -> None:
         """Call ``listener`` with each leak an operator repairs (one at a time or with Repair all).
@@ -367,7 +367,7 @@ class MonitoringService:
         """
         self._network.set_flat_batteries(self._telemetry.flat_battery_ids())
         self._ledger.set_dry_pipes(self._network.dry_pipe_ids())
-        self._sounds.observe(self._network, self._ledger.view().active)  # stores a snapshot only on a change
+        self._sounds.observe(self._network, self._ledger.sounding())  # stores a snapshot only on a change
 
     def _check_fault_target(self, plan: ScenarioPlan, run: PipeRun) -> None:
         """Refuse a requested sensor fault on a sensor that doesn't listen to the event's pipe."""

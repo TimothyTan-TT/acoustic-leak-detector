@@ -7,7 +7,7 @@ from leak_detector.records.pipe_asset_details import PipeAssetDetails
 
 
 class PipeRecordView(BaseModel):
-    """Everything the dashboard shows about one pipe's upkeep: its details, key dates and full history."""
+    """Everything the dashboard shows about one pipe's upkeep: its details, key dates and latest history."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -24,4 +24,6 @@ class PipeRecordView(BaseModel):
     demo_details: bool
     """True while the details are still the demo seed's guesses, not edited by anyone."""
     entries: list[MaintenanceEntry]
-    """Newest first."""
+    """Newest first, at most ``PipeRecordService.SHOWN_ENTRIES`` of them; the dates above count every entry."""
+    entry_count: int
+    """How many entries the pipe has in all, so the dashboard can say when older ones are not shown."""
