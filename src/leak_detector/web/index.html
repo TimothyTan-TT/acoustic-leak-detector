@@ -45,7 +45,7 @@
     <div class="guide-steps">
       <h2>Quick start</h2>
       <ol>
-        <li><span class="step-n">1</span><div><b>Make a sound</b>Press <em>Random event</em> in the Simulate panel, or Shift+click any pipe on the map. (A plain click opens the pipe's details.)</div></li>
+        <li><span class="step-n">1</span><div><b>Make a sound</b>Press <em>Random event</em> in the Simulate panel, or Shift+click any pipe on the map. (A plain click opens the pipe's page.)</div></li>
         <li><span class="step-n">2</span><div><b>Watch the sensors</b>The closest sensor blinks <span class="txt-red">red</span>, the second one <span class="txt-yellow">yellow</span>.</div></li>
         <li><span class="step-n">3</span><div><b>Read the AI verdict</b><em>Latest event</em> says if it is a real leak or a false alarm, how bad it is and where.</div></li>
         <li><span class="step-n">4</span><div><b>Fix it</b>Click the red leak dot on the map (or <em>Repair all</em>) to stop losing water.</div></li>
@@ -101,7 +101,7 @@
       <div class="click-help" id="click-help">
         <span class="click-help-title">What you can click</span>
         <ul>
-          <li><b>Pipe</b> open its details: condition, last maintained, maintenance history · <kbd>Shift</kbd>+click simulates a sound there (type and strength from <em>Configure an event</em>)</li>
+          <li><b>Pipe</b> open its page: condition, last maintained, maintenance history · <kbd>Shift</kbd>+click simulates a sound there (type and strength from <em>Configure an event</em>)</li>
           <li><b>Tap</b> make it leak · <kbd>Right-click</kbd> or <kbd>Shift</kbd>+click turns it on or off</li>
           <li><b><span class="dot leak"></span> Leak dot</b> repair it</li>
           <li><b>Sensor</b> take it offline, bring it back, or clear a fault</li>
@@ -174,25 +174,24 @@
         <tbody id="log-body"><tr><td colspan="7" class="muted">Nothing yet.</td></tr></tbody>
       </table>
     </section>
+
+    <section class="card pipe-page tab-off" id="pipe-page" data-tab="pipe" aria-labelledby="pd-title">
+      <button type="button" class="small back-button" id="pd-back">← Back to the building map</button>
+      <div class="pipe-page-head">
+        <div>
+          <p class="pd-kicker">Pipe section</p>
+          <h2 id="pd-title" tabindex="-1"></h2>
+          <p class="muted small" id="pd-facts"></p>
+        </div>
+        <button type="button" class="small" id="pd-simulate" title="Uses the event type and strength from Configure an event, then shows the result on the map">Simulate an event on this pipe</button>
+      </div>
+      <div id="pd-live"></div>
+      <p class="error" id="pd-error" role="alert" hidden></p>
+      <div id="pd-record"></div>
+    </section>
     </div>
 
     <aside class="side">
-      <section class="card pipe-card" id="pipe-card" data-tab="map" aria-labelledby="pd-title" hidden>
-        <div class="pipe-card-head">
-          <div>
-            <h2 id="pd-title" tabindex="-1"></h2>
-            <p class="muted small" id="pd-facts"></p>
-          </div>
-          <button type="button" class="close-button" id="pd-close" aria-label="Close pipe details" title="Close (Esc)">×</button>
-        </div>
-        <div id="pd-live" aria-live="polite"></div>
-        <div id="pd-record"></div>
-        <p class="error" id="pd-error" role="alert" hidden></p>
-        <div class="row pd-actions">
-          <button type="button" class="small" id="pd-simulate" title="Uses the event type and strength from Configure an event">Simulate an event on this pipe</button>
-        </div>
-      </section>
-
       <section class="card" id="editor-card" data-tab="map" hidden>
         <h2>Edit building <span class="muted" id="draft-stats"></span></h2>
         <div class="form presets">

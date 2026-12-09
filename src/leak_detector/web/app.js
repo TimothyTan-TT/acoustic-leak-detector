@@ -32,7 +32,7 @@ const state = {
   flowLabels: [],
   heatmap: false,
   telemetry: null,
-  pipeDetail: null, // pipe_id shown in the Pipe details panel
+  pipeDetail: null, // pipe_id whose page is open (#pipe=<id>)
   pipeRecord: null, // its record from /api/pipes/{id}/record: details, key dates, maintenance history
   pipeRecordError: null, // why the record could not be loaded
   pipeEditingDetails: false, // the details are open in their edit form
@@ -108,7 +108,7 @@ function setNetwork(network) {
   state.network = network;
   state.sensors = new Map(network.sensors.map((s) => [s.sensor_id, s]));
   state.pipes = new Map(network.pipes.map((p) => [p.pipe_id, p]));
-  if (state.pipeDetail && !state.pipes.has(state.pipeDetail)) closePipeDetails(); // the pipe left the building
+  if (state.pipeDetail && !state.pipes.has(state.pipeDetail)) showView("map"); // the pipe left the building
   draw();
   renderPipeDetails();
 }
@@ -590,7 +590,7 @@ function draw() {
     const selected = state.selected?.kind === "pipe" && state.selected.id === pipe.pipe_id;
     const active = state.editing
       ? (selected ? " selected" : "")
-      : state.pipeDetail === pipe.pipe_id ? " selected" : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
+      : state.activePipeIds.has(pipe.pipe_id) ? " active" : "";
     svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `pipe mat-${pipe.material ?? "copper"}${active}` }, pipesLayer);
     if (!state.editing && pipe.covered === false) {
       const gap = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "gap" }, pipesLayer);
@@ -599,11 +599,11 @@ function draw() {
     const hit = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "pipe-hit" }, pipesLayer);
     svg("title", {}, hit).textContent =
       `${pipe.label} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} (${pipe.pipe_id}). ` +
-      "Click for its details and maintenance history; Shift+click to simulate an event here.";
+      "Click to open its page (details and maintenance history); Shift+click to simulate an event here.";
     const activatePipe = (event) => {
       if (state.editing) onEditPipeClick(pipe, event);
       else if (event.shiftKey) runAtPipe(pipe, event);
-      else openPipeDetails(pipe.pipe_id, { fromKeyboard: event.type === "keydown" });
+      else openPipePage(pipe.pipe_id);
     };
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -614,7 +614,7 @@ function draw() {
       hit,
       `pipe:${pipe.pipe_id}`,
       `Pipe ${pipe.label}, ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"}${pipe.covered === false ? ", coverage gap" : ""}. ` +
-        (state.editing ? "Enter to select." : "Enter for its details, Shift+Enter to simulate an event at its middle."),
+        (state.editing ? "Enter to select." : "Enter to open its page, Shift+Enter to simulate an event at its middle."),
       (event) => activatePipe({ type: "keydown", point: middle, shiftKey: event.shiftKey, altKey: event.altKey }),
     );
   }
@@ -1166,12 +1166,19 @@ function renderLeakStrip(active) {
   );
 }
 
-const VIEWS = ["map", "water", "sensors", "events"];
+// "pipe" is one pipe's page (state.pipeDetail), opened by clicking the pipe on the map; it has no tab of its own.
+const VIEWS = ["map", "water", "sensors", "events", "pipe"];
+const PAGE_TITLE = document.title; // a pipe's page puts the pipe's name in front
 
-/** Show one dashboard tab (the editor always stays on the map). */
-function showView(view) {
+/**
+ * Show one dashboard tab or a pipe's page (the editor always stays on the map), and put it in the address bar.
+ * `push` adds a browser history entry, so the browser's Back button returns from a pipe's page to the map.
+ */
+function showView(view, { push = false, updateUrl = true } = {}) {
+  if (view === "pipe" && !state.pipes.has(state.pipeDetail)) view = "map";
   if (!VIEWS.includes(view)) view = "map";
   if (state.editing) view = "map"; // the editor lives on the map
+  if (view !== "pipe" && state.pipeDetail) leavePipePage();
   state.view = view;
   document.body.dataset.view = view;
   for (const button of document.querySelectorAll(".tabs button")) {
@@ -1180,19 +1187,48 @@ function showView(view) {
   for (const card of document.querySelectorAll("[data-tab]")) {
     card.classList.toggle("tab-off", !card.dataset.tab.split(" ").includes(view));
   }
+  const hash = view === "pipe" ? `pipe=${encodeURIComponent(state.pipeDetail)}` : view;
+  if (!updateUrl || location.hash.slice(1) === hash) return;
   try {
-    if (location.hash.slice(1) !== view) history.replaceState(null, "", `#${view}`);
+    if (push) history.pushState({ pipePage: true }, "", `#${hash}`);
+    else history.replaceState(null, "", `#${hash}`);
   } catch {
-    /* sandboxed page without history access: the tab still switches */
+    /* sandboxed page without history access: the view still switches */
   }
 }
 
-/** Wire up the tab buttons and open the tab named in the URL hash. */
+/** The view the address names: "#water" is a tab, "#pipe=P-L2-AW" a pipe's page. */
+function viewFromHash() {
+  const hash = location.hash.slice(1);
+  if (hash.startsWith("pipe=")) return { view: "pipe", pipeId: decodeURIComponent(hash.slice(5)) };
+  return { view: hash, pipeId: null };
+}
+
+/** Show what the address names: on load, and when the browser's Back or Forward button is used. */
+function routeFromHash() {
+  const { view, pipeId } = viewFromHash();
+  if (view === "pipe" && state.pipes.has(pipeId)) openPipePage(pipeId, { updateUrl: false });
+  else showView(view === "pipe" ? "map" : view); // an unknown pipe falls back to the map
+}
+
+/** Wire up the tab buttons and the browser's Back and Forward buttons, and open the tab named in the address. */
 function setupTabs() {
   for (const button of document.querySelectorAll(".tabs button")) {
     button.addEventListener("click", () => showView(button.dataset.view));
   }
-  showView(location.hash.slice(1));
+  window.addEventListener("popstate", () => {
+    const leaving = state.view === "pipe" ? state.pipeDetail : null;
+    routeFromHash();
+    if (leaving && state.view === "map") focusMapItem(`pipe:${leaving}`); // back where the user clicked
+  });
+  // A pipe's page waits for the network to load (main calls routeFromHash); until then show the map.
+  const { view } = viewFromHash();
+  showView(view === "pipe" ? "map" : view, { updateUrl: view !== "pipe" });
+}
+
+/** Put keyboard focus on a map item by its focusable() key, scrolling it into view. */
+function focusMapItem(key) {
+  [...$("#network").querySelectorAll("[data-key]")].find((el) => el.dataset.key === key)?.focus();
 }
 
 /**
@@ -1564,8 +1600,7 @@ function showDraft() {
 
 /** Open the building editor on a copy of the saved layout. */
 async function openEditor() {
-  showView("map");
-  closePipeDetails(); // the editor takes over the side column
+  showView("map"); // also leaves a pipe's page
   setAuto(false);
   $("#auto-toggle").checked = false;
   try {
@@ -2695,7 +2730,7 @@ function spanText(from, to) {
   if (days < 45) return `${days} day${days === 1 ? "" : "s"}`;
   const months = Math.round(days / 30.44);
   if (months < 24) return `${months} months`;
-  return `${(days / 365.25).toFixed(1)} years`;
+  return `${Number((days / 365.25).toFixed(1))} years`; // "2 years", not "2.0 years"
 }
 
 /** "today", "5 months ago", or "" for no date. */
@@ -2711,8 +2746,12 @@ function monthsText(months) {
   return months === 1 ? "every month" : `every ${months} months`;
 }
 
-/** Open the details panel for a pipe and load its record. Keyboard users get focus moved into the panel. */
-function openPipeDetails(pipeId, { fromKeyboard = false } = {}) {
+/**
+ * Go to a pipe's page and load its record. The address becomes #pipe=<id> (a new history entry, so the browser's
+ * Back button returns to the map), and focus moves to the page title so screen readers announce the new page.
+ */
+function openPipePage(pipeId, { updateUrl = true } = {}) {
+  if (!state.pipes.has(pipeId)) return;
   if (state.pipeDetail !== pipeId) {
     state.pipeRecord = null;
     state.pipeRecordError = null;
@@ -2720,25 +2759,55 @@ function openPipeDetails(pipeId, { fromKeyboard = false } = {}) {
     setPipeError("");
   }
   state.pipeDetail = pipeId;
-  $("#pipe-card").hidden = false;
-  draw(); // highlight the pipe on the map
+  showView("pipe", { push: updateUrl, updateUrl });
   renderPipeDetails();
   loadPipeRecord();
-  if (fromKeyboard) $("#pd-title").focus({ preventScroll: true });
-  $("#pipe-card").scrollIntoView({ block: "nearest", behavior: REDUCED_MOTION ? "auto" : "smooth" });
+  window.scrollTo({ top: 0 });
+  $("#pd-title").focus({ preventScroll: true });
 }
 
-/** Close the details panel; with returnFocus, keyboard focus goes back to the pipe on the map. */
-function closePipeDetails({ returnFocus = false } = {}) {
-  const pipeId = state.pipeDetail;
-  if (!pipeId) return;
+/** Forget the open pipe (showView calls this when another tab or the map is shown). */
+function leavePipePage() {
+  document.title = PAGE_TITLE;
   state.pipeDetail = null;
   state.pipeRecord = null;
   state.pipeRecordError = null;
   state.pipeEditingDetails = false;
-  $("#pipe-card").hidden = true;
-  draw();
-  if (returnFocus) [...$("#network").querySelectorAll("[data-key]")].find((el) => el.dataset.key === `pipe:${pipeId}`)?.focus();
+}
+
+/** The page's Back button: like the browser's Back button when the map is the page before, else straight to the map. */
+function backToMap() {
+  const pipeId = state.pipeDetail;
+  if (history.state?.pipePage) {
+    history.back(); // the popstate handler shows the map and focuses the pipe
+    return;
+  }
+  showView("map"); // opened from a link or a reload: there is no map entry to go back to
+  focusMapItem(`pipe:${pipeId}`);
+}
+
+/** The small locator map: every pipe in grey, this one highlighted, so the page shows where the section is. */
+function renderPipeWhere(pipe) {
+  const root = $("#pd-where");
+  if (root.dataset.pipe === pipe.pipe_id && root.dataset.layout === String(state.network.pipes.length)) return;
+  root.dataset.pipe = pipe.pipe_id;
+  root.dataset.layout = String(state.network.pipes.length);
+  root.replaceChildren();
+  const xs = state.network.sensors.map((s) => s.x), ys = state.network.sensors.map((s) => s.y);
+  const pad = 24;
+  const minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad;
+  root.setAttribute("viewBox", `${minX} ${minY} ${Math.max(...xs) - minX + pad} ${Math.max(...ys) - minY + pad}`);
+  root.setAttribute("aria-label", `Locator map: ${pipe.label} highlighted among the building's pipes`);
+  const line = (p, cls) => {
+    const a = state.sensors.get(p.start_sensor_id), b = state.sensors.get(p.end_sensor_id);
+    return svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls }, root);
+  };
+  for (const p of state.network.pipes) if (p.pipe_id !== pipe.pipe_id) line(p, "where-pipe");
+  line(pipe, "where-this");
+  for (const id of [pipe.start_sensor_id, pipe.end_sensor_id]) {
+    const s = state.sensors.get(id);
+    svg("circle", { cx: s.x, cy: s.y, r: 9, class: "where-end" }, root);
+  }
 }
 
 /** Fetch the open pipe's record and show it. Does nothing when no pipe is open. */
@@ -2759,17 +2828,18 @@ async function loadPipeRecord() {
   renderPipeDetails();
 }
 
-/** Show or clear the panel's error line. */
+/** Show or clear the page's error line. */
 function setPipeError(message) {
   $("#pd-error").textContent = message;
   $("#pd-error").hidden = !message;
 }
 
-/** Redraw the whole panel for the open pipe: heading, live leak status and its record. */
+/** Redraw the whole page for the open pipe: heading, locator map, live leak status and its record. */
 function renderPipeDetails() {
   const pipe = state.pipes.get(state.pipeDetail);
   if (!pipe || state.editing) return;
   $("#pd-title").textContent = pipe.label;
+  document.title = `${pipe.label} · Acoustic Leak Detector`;
   $("#pd-facts").textContent =
     `${pipe.pipe_id} · ${pipe.length_m} m ${MATERIAL_NAMES[pipe.material] ?? "copper"} · ` +
     `from ${sensorName(pipe.start_sensor_id)} to ${sensorName(pipe.end_sensor_id)}`;
@@ -2777,7 +2847,7 @@ function renderPipeDetails() {
   renderPipeRecord();
 }
 
-/** Live status from the leak feed: leaks running on this pipe, a coverage gap, and its leak count. Called every second. */
+/** Live status from the leak feed: leaks running on this pipe (each with a Repair button), a coverage gap, and its leak count. Called every second. */
 function renderPipeLive() {
   const pipe = state.pipes.get(state.pipeDetail);
   if (!pipe || state.editing) return;
@@ -2786,9 +2856,18 @@ function renderPipeLive() {
   const parts = [];
   if (leaks.length) {
     const lpm = leaks.reduce((sum, leak) => sum + leak.flow_lpm, 0);
+    const rows = leaks
+      .map((leak) => {
+        const where = `${leak.location.offset_m.toFixed(1)} m from ${sensorName(pipe.start_sensor_id)}`;
+        return `<li><span>${esc(where)} · ${leak.flow_lpm.toFixed(1)} L/min · running ${durationText(leakMinutes(leak))}` +
+          `${leak.work_order ? ` · ${esc(leak.work_order)}` : ""}</span>` +
+          `<button type="button" class="small" data-action="repair-leak" data-leak="${esc(leak.leak_id)}" ` +
+          `aria-label="Repair the leak ${esc(where)}">Repair</button></li>`;
+      })
+      .join("");
     parts.push(
       `<div class="banner leak">Leaking now: ${leaks.length} active leak${leaks.length === 1 ? "" : "s"}, ${lpm.toFixed(1)} L/min` +
-        "<small>Click the red dot on the map to repair it; the repair is logged below automatically.</small></div>",
+        `<ul class="pd-leaks">${rows}</ul><small>A repair is logged in the maintenance history automatically.</small></div>`,
     );
   }
   if (pipe.covered === false) {
@@ -2799,13 +2878,17 @@ function renderPipeLive() {
   );
   const box = $("#pd-live");
   const html = parts.join("");
-  if (box.dataset.html !== html) { // only touch the DOM on a change, so screen readers aren't re-read the same text
-    box.innerHTML = html;
-    box.dataset.html = html;
+  if (box.dataset.html === html) return; // only touch the DOM on a change
+  const focusedLeak = box.contains(document.activeElement) ? document.activeElement.dataset.leak : null;
+  box.innerHTML = html;
+  box.dataset.html = html;
+  if (focusedLeak) { // the running times tick every second: keep keyboard focus on the same Repair button
+    const again = [...box.querySelectorAll("[data-leak]")].find((el) => el.dataset.leak === focusedLeak);
+    (again ?? $("#pd-title")).focus({ preventScroll: true });
   }
 }
 
-/** The record part of the panel: key dates, asset details (or their edit form) and the maintenance history. */
+/** The record part of the page: key dates, asset details (or their edit form) and the maintenance history. */
 function renderPipeRecord() {
   const box = $("#pd-record");
   const record = state.pipeRecord;
@@ -2815,6 +2898,7 @@ function renderPipeRecord() {
     return;
   }
   if (box.dataset.pipe !== record.pipe_id) buildPipeRecordSkeleton(box, record.pipe_id); // keeps a half-typed log entry otherwise
+  renderPipeWhere(state.pipes.get(record.pipe_id));
   const due = record.next_inspection_due;
   const today = parseIsoDate(todayIso());
   const dueText = !due ? "add an install date" : record.inspection_overdue
@@ -2835,7 +2919,15 @@ function buildPipeRecordSkeleton(box, pipeId) {
   box.dataset.pipe = pipeId;
   box.innerHTML = `
     <div class="kpis pd-dates" id="pd-dates"></div>
-    <div id="pd-asset"></div>
+    <div class="pd-grid">
+    <section class="pd-col">
+      <div id="pd-asset"></div>
+      <figure class="pd-where">
+        <svg id="pd-where" role="img"></svg>
+        <figcaption class="muted small">Where it is in the building</figcaption>
+      </figure>
+    </section>
+    <section class="pd-col">
     <h3 class="pd-h">Maintenance history</h3>
     <ol class="pd-history" id="pd-history"></ol>
     <details class="pd-add" id="pd-add">
@@ -2853,7 +2945,9 @@ function buildPipeRecordSkeleton(box, pipeId) {
         <label>Condition afterwards<select name="condition_after"><option value="">Unchanged</option>${options(CONDITION_NAMES)}</select></label>
         <button type="submit" class="primary">Add to the history</button>
       </form>
-    </details>`;
+    </details>
+    </section>
+    </div>`;
   const date = box.querySelector('[name="performed_on"]');
   date.value = date.max = todayIso();
 }
@@ -2982,29 +3076,28 @@ async function deletePipeMaintenance(entryId) {
   if (!window.confirm(`Delete the ${kind} of ${formatDate(entry.performed_on)} from this pipe's history? This can't be undone.`)) return;
   if (await changePipeRecord("DELETE", `maintenance/${entryId}`)) {
     renderPipeRecord();
-    $("#pd-title").focus({ preventScroll: true }); // its button is gone, so keep keyboard focus in the panel
+    $("#pd-title").focus({ preventScroll: true }); // its button is gone, so keep keyboard focus on the page
   }
 }
 
-/** Wire up the panel: close (button or Esc), simulate here, edit, log and delete. */
-function setupPipeDetails() {
-  const card = $("#pipe-card");
-  $("#pd-close").addEventListener("click", () => closePipeDetails({ returnFocus: true }));
-  card.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.target.closest("form")) return; // Esc in a form must not lose what was typed
-    event.preventDefault();
-    closePipeDetails({ returnFocus: true });
-  });
+/** Wire up the pipe page: back to the map, simulate here, repair, edit, log and delete. */
+function setupPipePage() {
+  const page = $("#pipe-page");
+  $("#pd-back").addEventListener("click", backToMap);
   $("#pd-simulate").addEventListener("click", () => {
     const pipe = state.pipes.get(state.pipeDetail);
     if (!pipe) return;
     const a = state.sensors.get(pipe.start_sensor_id), b = state.sensors.get(pipe.end_sensor_id);
+    backToMap(); // the alert plays out on the map
     runAtPipe(pipe, { point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); // the middle of the pipe
   });
-  card.addEventListener("click", (event) => {
+  page.addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
-    if (button.dataset.action === "edit-details" && state.pipeRecord) {
+    if (button.dataset.action === "repair-leak") {
+      button.disabled = true;
+      repairLeak(button.dataset.leak);
+    } else if (button.dataset.action === "edit-details" && state.pipeRecord) {
       state.pipeEditingDetails = true;
       renderPipeAssetForm();
     } else if (button.dataset.action === "cancel-details") {
@@ -3015,7 +3108,7 @@ function setupPipeDetails() {
       deletePipeMaintenance(Number(button.dataset.entry));
     }
   });
-  card.addEventListener("submit", (event) => {
+  page.addEventListener("submit", (event) => {
     event.preventDefault();
     if (event.target.id === "pd-asset-form") savePipeAsset(event.target);
     else if (event.target.id === "pd-add-form") addPipeMaintenance(event.target);
@@ -3026,6 +3119,7 @@ function setupPipeDetails() {
 async function main() {
   setupTabs();
   setNetwork(await api("/api/network"));
+  if (viewFromHash().view === "pipe") routeFromHash(); // a reload or link to a pipe's page
   populateForm();
   $("#btn-random").addEventListener("click", () => runEvent({}));
   $("#btn-repair-all").addEventListener("click", async () => {
@@ -3056,7 +3150,7 @@ async function main() {
   $("#auto-toggle").addEventListener("change", (event) => setAuto(event.target.checked));
   $("#auto-interval").addEventListener("change", () => setAuto($("#auto-toggle").checked));
   setupEditor();
-  setupPipeDetails();
+  setupPipePage();
   loadModelInfo();
   // The Recordings panel announces a retrained model, so the line above stays current.
   document.addEventListener("model-retrained", loadModelInfo);

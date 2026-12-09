@@ -433,18 +433,36 @@ kbd { font: inherit; font-size: 0.78rem; padding: 0 5px; border: 1px solid var(-
 .pipe-hit:focus-visible { stroke: rgba(76, 141, 255, 0.45); }
 .active-leak:focus-visible .leak-hit { stroke: var(--accent); stroke-width: 3; }
 
-/* Pipe details panel: asset record and maintenance history of the clicked pipe */
+/* Pipe page (#pipe=<id>): asset record and maintenance history of the clicked pipe, full width without the side column */
 .pipe-hit { cursor: pointer; }
 svg#network.editing .pipe-hit { cursor: crosshair; }
-.pipe-card { border-color: var(--accent); }
-.pipe-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-.pipe-card-head h2 { margin-bottom: 2px; font-size: 1.05rem; }
-.pipe-card-head p { margin: 0 0 12px; }
+body[data-view="pipe"] .layout { grid-template-columns: minmax(0, 1fr); }
+body[data-view="pipe"] .side, body[data-view="pipe"] .live-grid { display: none; }
+.pipe-page { max-width: 1180px; width: 100%; margin: 0 auto; padding: 20px 28px 28px; }
+.back-button { margin: 0 0 14px; }
+.pipe-page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 8px; }
+.pd-kicker { margin: 0 0 2px; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.pipe-page-head h2 { margin: 0 0 4px; font-size: 1.5rem; }
+.pipe-page-head p.small { margin: 0; }
+.pipe-page-head button.small { margin-left: 0; }
+.pd-where { margin: 22px 0 0; max-width: 360px; }
+.pd-where svg { width: 100%; height: auto; display: block; background: #0f141a; border: 1px solid var(--line); border-radius: 8px; }
+.pd-where figcaption { margin-top: 4px; text-align: center; }
+.where-pipe { stroke: #3a4552; stroke-width: 5; stroke-linecap: round; }
+.where-this { stroke: var(--accent); stroke-width: 12; stroke-linecap: round; }
+.where-end { fill: var(--accent); stroke: #0f141a; stroke-width: 3; }
+.pd-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 32px; align-items: start; }
+@media (max-width: 900px) { .pd-grid { grid-template-columns: 1fr; } }
+.pipe-page .pd-dates { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 14px 0 6px; }
+.pipe-page .pd-dates strong { font-size: 1.15rem; }
+.pd-leaks { list-style: none; margin: 8px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pd-leaks li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 0.85rem; }
+.pd-leaks button.small { margin-left: 0; flex-shrink: 0; }
 .close-button { background: none; border: 1px solid transparent; color: var(--muted); font-size: 1.2rem; line-height: 1; padding: 2px 8px; }
 .close-button:hover { color: var(--text); border-color: var(--line); }
 .close-button.small-x { font-size: 1rem; padding: 0 6px; margin-left: auto; }
 .close-button.small-x:hover { color: var(--red); }
-.pipe-card .banner { margin-bottom: 8px; }
+.pipe-page .banner { margin: 10px 0 8px; }
 .pd-dates { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 4px; }
 .pd-dates strong { font-size: 0.95rem; }
 .pd-dates small { display: block; color: var(--muted); font-size: 0.72rem; margin-top: 2px; }
@@ -465,13 +483,11 @@ svg#network.editing .pipe-hit { cursor: crosshair; }
 .tag[class*="kind-"] { background: rgba(76, 141, 255, 0.14); color: #a5c8ff; }
 .tag.kind-inspection { background: #222b35; color: var(--text); }
 .tag.kind-leak_repair { background: rgba(248, 81, 73, 0.18); color: #ff9b95; }
-.pd-history { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; border-top: 1px solid var(--line); }
+.pd-history { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; border-top: 1px solid var(--line); }
 .pd-entry { padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 0.85rem; }
 .pd-entry p { margin: 4px 0 0; line-height: 1.4; }
 .pd-entry-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pd-entry-head time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pd-add { margin-top: 10px; }
-.pipe-card textarea { font-family: inherit; font-size: 0.85rem; }
-.pipe-card .grid2 { gap: 8px; }
-.pd-actions { margin-top: 12px; }
-.pd-actions button.small { margin-left: 0; }
+.pipe-page textarea { font-family: inherit; font-size: 0.85rem; }
+.pipe-page .grid2 { gap: 8px; }

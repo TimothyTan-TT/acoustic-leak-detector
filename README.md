@@ -109,7 +109,10 @@ pipe or tap when the layout changes. Layouts are saved to `LEAK_DETECTOR_LAYOUT_
 
 ### Pipe details and maintenance records
 
-Click a pipe section (the pipe between two sensors) to open its details beside the map:
+Click a pipe section (the pipe between two sensors) to go to its own page. The address
+becomes `#pipe=<id>`, so the page can be reloaded or linked to, and the browser's Back
+button (or *Back to the building map*) returns to the map with that pipe focused. The page
+shows:
 
 - **Key dates**: last maintained, last inspected and next inspection due (red when overdue).
 - **Asset record**: condition, install date and age, diameter, pressure rating, inspection
@@ -117,7 +120,8 @@ Click a pipe section (the pipe between two sensors) to open its details beside t
 - **Maintenance history**: every inspection, repair, replacement or flushing, newest first,
   with technician and cost. Log a new entry with the form (it can also update the pipe's
   condition), or delete one.
-- **Live**: active leaks on the pipe and how many it has had.
+- **Live**: active leaks on the pipe, each with a *Repair* button, and how many it has had.
+- **Where it is**: a small locator map of the building with the pipe highlighted.
 
 Repairing a leak on the map adds a *Leak repair* entry to the pipe's history automatically,
 with the work order, flow and water lost. Records are stored in SQLite at
